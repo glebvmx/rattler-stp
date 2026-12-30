@@ -298,6 +298,36 @@ func TestTimedDriver(t *testing.T) {
 			reject(t, b, event{receive, 1, p, f[:]}, invalid)
 		}
 	})
+	t.Run("returned_bpdu", func(t *testing.T) {
+		receiver := newTimed(bridge{id: 3, ports: []port{{id: p, cost: 1}}})
+		b, _ := apply(t, receiver, event{kind: start})
+		remote := initialFrame
+		be.PutUint64(remote[5:], 1)
+		be.PutUint32(remote[13:], 2)
+		be.PutUint64(remote[17:], 4)
+		be.PutUint16(remote[29:], 6144)
+		b, _ = apply(t, b, event{receive, 1, p, remote[:]})
+		if b.root != 1 || b.parent != p || b.maxAge != 6144 {
+			t.Fatalf("unexpected remote root %+v", b)
+		}
+		// Our own advertisement supersedes 4's but cannot be a root path.
+		// Returning to local defaults changes the lifetime in both cases.
+		for _, limit := range []uint16{5120, 6144} {
+			self := remote
+			be.PutUint64(self[17:], 3)
+			be.PutUint16(self[27:], 1)
+			be.PutUint16(self[29:], limit)
+			root, _ := apply(t, b, event{receive, 2, p, self[:]})
+			if root.root != 3 || root.parent != 0 || root.maxAge != 5120 ||
+				root.timers[0].expires != 5121 || root.roles[0] != blocked {
+				t.Fatalf("returned BPDU with Max Age %d left inconsistent timers %+v", limit, root)
+			}
+			next, _ := apply(t, root, event{kind: advance, now: 256})
+			if next.due != 514 || next.timers[0].expires != 5121 {
+				t.Fatalf("lost root timers after advance %+v", next)
+			}
+		}
+	})
 	t.Run("backup_near_clock_limit", func(t *testing.T) {
 		const end = uint64(math.MaxUint64)
 		receiver := newTimed(bridge{id: 3, ports: []port{{id: p, cost: 1}, {id: q, cost: 1}}})

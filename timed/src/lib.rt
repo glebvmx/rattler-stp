@@ -153,10 +153,9 @@ fn supersedes(bridge: u64, b: Bpdu, old: Bpdu) -> bool
     b.sender != bridge || b.port <= old.port
 }
 
-// Election depends only on priority fields. If profiles differ, elect with
-// the proposed information before doing any absolute time arithmetic.
+// Election depends only on priority fields. Elect before scheduling. Even
+// equal advertised limits may be replaced by the local root's defaults.
 fn active_limit(s: &State, now: u64, ingress: u16, b: Bpdu) -> Result<u16, Fault> {
-    if b.max_age == s.max_age { return Ok(s.max_age); }
     let mut proposed = Vec::new();
     for &p in &s.ports {
         let mut item = current(now, p);
@@ -164,7 +163,8 @@ fn active_limit(s: &State, now: u64, ingress: u16, b: Bpdu) -> Result<u16, Fault
         proposed.push(item);
     }
     let selected = stp::winner(s.bridge, &proposed)?;
-    if selected.local == ingress { Ok(b.max_age) } else { Ok(s.max_age) }
+    let refresh = if selected.local == ingress { Some(b) } else { None };
+    Ok(parameters(s, selected, refresh).max_age)
 }
 
 fn record(now: u64, p: Port, b: Bpdu, limit: u16) -> Result<Port, Fault>
