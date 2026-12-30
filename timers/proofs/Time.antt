@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.timers.specs use deadline, expiry, live, allowed, tx_age
+from Rattle.timers.specs use deadline, expiry, live, allowed, tx_age, retime
 from std.Bool use Bool, false, true
 from std.Option use some, none
 from std.Path use ◌≡◌
@@ -72,3 +72,12 @@ relay-age received age limit due now accepted ordered fresh =
 
 pub no-stale-relay : (now due limit : ℕ) → due ≤ now + 1 → tx_age now due limit ≡ none
 no-stale-relay now due limit stale = grind_qf
+
+pub retime-stale : (tick end old new : ℕ) → end ≤ tick + old →
+    end + new ≤ tick + old → retime tick end old new ≡ some 0
+retime-stale tick end old new valid expired = grind_qf
+
+pub retime-live : (tick end old new : ℕ) → tick < end → end ≤ tick + old →
+    tick + old < end + new → end + new ≤ 18446744073709551615 + old →
+    retime tick end old new ≡ some (end + new - old)
+retime-live tick end old new fresh valid alive fits = grind_qf

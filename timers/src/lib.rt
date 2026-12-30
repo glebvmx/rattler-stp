@@ -41,3 +41,16 @@ pub fn tx_age(now: u64, expires: u64, max_age: u16) -> Option<u16>
     if remaining <= 1 || remaining > max_age as u64 { return None; }
     Some(max_age - (remaining as u16) + 1)
 }
+
+/// Reapply a bridge's updated Max Age without resetting the elapsed age.
+/// A zero result drops the record. None reports an unrepresentable deadline.
+pub fn retime(now: u64, end: u64, old: u16, new: u16) -> Option<u64>
+    ensures { result ≡ specs.retime now end old new }
+{
+    if end <= now { return Some(0); }
+    let left = end - now;
+    if left > old as u64 { return Some(0); }
+    let age = old - (left as u16);
+    if age >= new { return Some(0); }
+    expiry(now, age, new)
+}

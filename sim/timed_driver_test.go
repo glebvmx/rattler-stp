@@ -19,9 +19,11 @@ func TestTimedWire(t *testing.T) {
 	want.root, want.roles = want.id, []byte{designated}
 	raw := input.appendState(nil)
 	raw = append(raw, 1)
-	for _, v := range []uint64{9, 521, 0, 265} {
-		raw = be.AppendUint64(raw, v)
-	}
+	raw = be.AppendUint64(raw, 9)
+	raw = be.AppendUint64(raw, 521)
+	raw = append(raw, 0x14, 0, 2, 0, 0x0f, 0)
+	raw = be.AppendUint64(raw, 0)
+	raw = be.AppendUint64(raw, 265)
 	raw = append(raw, 0)
 	if !bytes.Equal(want.appendTimedState(nil), raw) {
 		t.Fatal("inconsistent timer encoding")
@@ -39,14 +41,14 @@ func TestTimedWire(t *testing.T) {
 			t.Fatalf("accepted %d-byte prefix", cut)
 		}
 	}
-	for _, offset := range []int{49, 82} {
+	for _, offset := range []int{49, 88} {
 		bad := bytes.Clone(raw)
 		bad[offset] = 2
 		if _, _, err := parseTimed(input, bad); err == nil {
 			t.Fatalf("accepted malformed flag at %d", offset)
 		}
 	}
-	be.PutUint64(raw[83:], 9)
+	be.PutUint64(raw[89:], 9)
 	if _, _, err := parseTimed(input, raw); err == nil {
 		t.Fatal("accepted stale deadline")
 	}
@@ -110,7 +112,7 @@ func TestTimedDriver(t *testing.T) {
 		} {
 			reject(t, b, e, invalid)
 		}
-		for _, offset := range []int{49, 82} {
+		for _, offset := range []int{49, 88} {
 			buf := b.appendTimedState(make([]byte, 4))
 			buf[4+offset] = 2
 			if _, err := d.exchange(buf, event{kind: advance, now: 20}, timedFrame); !errors.Is(err, invalid) {
@@ -177,6 +179,59 @@ func TestTimedDriver(t *testing.T) {
 		if b.root != b.id || b.ports[0].present || b.ports[1].present ||
 			len(tx) != 2 || tx[0].port != p || tx[1].port != q {
 			t.Fatalf("simultaneous expiration %+v tx %v", b, tx)
+		}
+	})
+	t.Run("mixed_profiles", func(t *testing.T) {
+		// q initially learns the root through bridge 2. The direct path on
+		// p advertises a shorter Max Age, which must also govern q's record.
+		receiver := newTimed(bridge{id: 3, ports: []port{{id: p, cost: 1}, {id: q, cost: 1}}})
+		b, _ := apply(t, receiver, event{kind: start})
+		via := initialFrame
+		be.PutUint64(via[5:], 1)
+		be.PutUint32(via[13:], 1)
+		be.PutUint64(via[17:], 2)
+		b, _ = apply(t, b, event{receive, 1, q, via[:]})
+		if b.parent != q || b.timers[1].expires != 5121 {
+			t.Fatalf("unexpected first path %+v", b)
+		}
+		direct := initialFrame
+		be.PutUint64(direct[5:], 1)
+		be.PutUint64(direct[17:], 1)
+		be.PutUint16(direct[29:], 1536)
+		be.PutUint16(direct[31:], 256)
+		be.PutUint16(direct[33:], 1024)
+		b, _ = apply(t, b, event{receive, 2, p, direct[:]})
+		if b.parent != p || b.maxAge != 1536 || b.hello != 256 || b.delay != 1024 ||
+			b.timers[1].expires != 1537 || b.timers[0].expires != 1538 {
+			t.Fatalf("bridge timer profile not applied to both ports %+v", b)
+		}
+		b, _ = apply(t, b, event{kind: advance, now: 256})
+		if b.due != 1537 {
+			t.Fatalf("wrong first expiration %+v", b)
+		}
+		b, _ = apply(t, b, event{kind: advance, now: 1537})
+		if b.due != 1538 || b.parent != p || b.ports[1].present || !b.ports[0].present {
+			t.Fatalf("expected only q to expire %+v", b)
+		}
+		b, _ = apply(t, b, event{kind: advance, now: 1538})
+		if b.root != b.id || b.parent != 0 || b.maxAge != 5120 || b.hello != 512 ||
+			b.delay != 3840 || b.helloAt != 1538+512 {
+			t.Fatalf("failed to restore local timers %+v", b)
+		}
+	})
+	t.Run("backup", func(t *testing.T) {
+		b, _ := apply(t, two, event{kind: start})
+		b, _ = apply(t, b, event{receive, 1, p, initialFrame[:]})
+		b, _ = apply(t, b, event{receive, 100, q, initialFrame[:]})
+		b, _ = apply(t, b, event{kind: advance, now: 256})
+		if b.parent != p || b.due != 5121 || b.timers[1].expires != 5220 {
+			t.Fatalf("unexpected backup before expiration %+v", b)
+		}
+		// No fresh BPDU arrives at expiration. The live backup must win now.
+		b, _ = apply(t, b, event{kind: advance, now: 5121})
+		if b.parent != q || b.root != be.Uint64(initialFrame[5:]) || b.helloAt != 0 ||
+			b.ports[0].present || !slices.Equal(b.roles, []byte{designated, rootPort}) {
+			t.Fatalf("failed to promote backup at expiration %+v", b)
 		}
 	})
 	t.Run("sender_port_change", func(t *testing.T) {

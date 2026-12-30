@@ -18,14 +18,15 @@ type portTimer struct {
 
 type timedBridge struct {
 	bridge
-	started      bool
-	now, helloAt uint64
-	due          uint64 // Next wake-up returned by Rattler. Zero denotes no deadline.
-	timers       []portTimer
+	started              bool
+	now, helloAt         uint64
+	maxAge, hello, delay uint16
+	due                  uint64 // Next wake-up returned by Rattler. Zero denotes no deadline.
+	timers               []portTimer
 }
 
 func newTimed(b bridge) timedBridge {
-	return timedBridge{bridge: b, timers: make([]portTimer, len(b.ports))}
+	return timedBridge{bridge: b, maxAge: 5120, hello: 512, delay: 3840, timers: make([]portTimer, len(b.ports))}
 }
 
 func boolByte(v bool) byte {
@@ -41,6 +42,9 @@ func (b timedBridge) appendTimedState(buf []byte) []byte {
 	buf = append(buf, boolByte(b.started))
 	buf = be.AppendUint64(buf, b.now)
 	buf = be.AppendUint64(buf, b.helloAt)
+	buf = be.AppendUint16(buf, b.maxAge)
+	buf = be.AppendUint16(buf, b.hello)
+	buf = be.AppendUint16(buf, b.delay)
 	for _, t := range b.timers {
 		buf = be.AppendUint64(buf, t.expires)
 		buf = be.AppendUint64(buf, t.hold)
@@ -50,7 +54,7 @@ func (b timedBridge) appendTimedState(buf []byte) []byte {
 }
 
 func (d *driver) timed(b timedBridge, e event) (timedBridge, []action, error) {
-	const fixed = 9 + 17 + 13
+	const fixed = 9 + 23 + 13
 	n := len(b.ports)
 	if len(b.timers) != n {
 		return b, nil, errors.New("wrong number of port timers")
@@ -79,12 +83,13 @@ func parseTimed(b timedBridge, raw []byte) (timedBridge, []action, error) {
 		return b, nil, err
 	}
 	n := len(state.ports)
-	if len(raw) < 17+17*n+8 || raw[0] > 1 {
+	if len(raw) < 23+17*n+8 || raw[0] > 1 {
 		return b, nil, errors.New("invalid timer header")
 	}
 	next := newTimed(state)
 	next.started, next.now, next.helloAt = raw[0] == 1, be.Uint64(raw[1:]), be.Uint64(raw[9:])
-	raw = raw[17:]
+	next.maxAge, next.hello, next.delay = be.Uint16(raw[17:]), be.Uint16(raw[19:]), be.Uint16(raw[21:])
+	raw = raw[23:]
 	for i := range next.timers {
 		if raw[16] > 1 {
 			return b, nil, fmt.Errorf("invalid pending flag on %04x", state.ports[i].id)

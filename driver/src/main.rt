@@ -62,6 +62,9 @@ fn timed_state(s: State, input: &mut &[u8]) -> Option<timed::State> {
     let started = flag(input)?;
     let now = wide(input)?;
     let hello_at = wide(input)?;
+    let max_age = short(input)?;
+    let hello = short(input)?;
+    let delay = short(input)?;
     let mut ports = Vec::new();
     for p in &s.ports {
         let expires = wide(input)?;
@@ -71,7 +74,7 @@ fn timed_state(s: State, input: &mut &[u8]) -> Option<timed::State> {
             id: p.id, cost: p.cost, best: p.best, expires, hold, pending,
         });
     }
-    Some(timed::State { bridge: s.bridge, ports, started, now, hello_at })
+    Some(timed::State { bridge: s.bridge, ports, started, now, hello_at, max_age, hello, delay })
 }
 
 fn header(bridge: u64, count: usize) -> Option<Vec<u8>> {
@@ -110,6 +113,9 @@ fn timed_response(s: timed::State, a: Actions) -> Option<Vec<u8>> {
     out.push(if s.started { 1 } else { 0 });
     out.extend_from_slice(&s.now.to_be_bytes());
     out.extend_from_slice(&s.hello_at.to_be_bytes());
+    out.extend_from_slice(&s.max_age.to_be_bytes());
+    out.extend_from_slice(&s.hello.to_be_bytes());
+    out.extend_from_slice(&s.delay.to_be_bytes());
     for p in &s.ports {
         out.extend_from_slice(&p.expires.to_be_bytes());
         out.extend_from_slice(&p.hold.to_be_bytes());

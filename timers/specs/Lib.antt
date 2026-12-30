@@ -21,3 +21,9 @@ abbrev pub tx_age : ℕ → ℕ → ℕ → Option ℕ
 tx_age now expires limit =
   let remaining = expires - now in
   cond (ltb 1 remaining && leb remaining limit) (some (limit - remaining + 1)) none
+
+abbrev pub retime : ℕ → ℕ → ℕ → ℕ → Option ℕ
+retime now end old new =
+  let left = end - now in
+  let age = old - left in
+  cond (ltb now end && leb left old && ltb age new) (expiry now age new) (some 0)

@@ -5,7 +5,7 @@
 use bpdu::{Bpdu, decode, encode};
 use election::{Vector, add_cost};
 use stp::{Actions, Fault, Role, Transmission};
-use timers::{allowed, deadline, expiry, live, tx_age};
+use timers::{allowed, deadline, expiry, live, retime, tx_age};
 
 /// Deadlines are absolute ticks. Zero means the associated timer is idle.
 #[derive(Clone, Copy)]
@@ -25,6 +25,9 @@ pub struct State {
     pub now: u64,
     pub started: bool,
     pub hello_at: u64,
+    pub max_age: u16,
+    pub hello: u16,
+    pub delay: u16,
 }
 
 #[derive(Clone, Copy)]
@@ -39,7 +42,10 @@ pub fn port(id: u16, cost: u16) -> Port {
 }
 
 pub fn init(bridge: u64, ports: Vec<Port>) -> Result<State, Fault> {
-    let s = State { bridge, ports, now: 0, started: false, hello_at: 0 };
+    let s = State {
+        bridge, ports, now: 0, started: false, hello_at: 0,
+        max_age: 5120, hello: 512, delay: 3840,
+    };
     if !valid(&s) { return Err(Fault::Invalid); }
     Ok(s)
 }
@@ -85,18 +91,21 @@ pub fn winner(now: u64, bridge: u64, ports: &[Port]) -> Result<Vector, Fault>
     stp::winner(bridge, &active)
 }
 
-fn profile(b: Bpdu) -> bool {
+fn profile(hello: u16, max_age: u16, delay: u16) -> bool {
     // IEEE 802.1D-1998 table 8-3 and §8.10.2, in 1/256 seconds.
-    let h = b.hello as u32;
-    let m = b.max_age as u32;
-    let d = b.delay as u32;
+    let h = hello as u32;
+    let m = max_age as u32;
+    let d = delay as u32;
     h >= 256 && h <= 2560 && m >= 1536 && m <= 10240 && d >= 1024 && d <= 7680
         && 2 * (h + 256) <= m && m + 512 <= 2 * d
 }
 
 fn valid(s: &State) -> bool {
     if !s.started && (s.now != 0 || s.hello_at != 0) { return false; }
-    if s.hello_at != 0 && !live(s.now, s.hello_at) { return false; }
+    if !profile(s.hello, s.max_age, s.delay) { return false; }
+    if (!s.started || s.hello_at != 0) &&
+        (s.hello != 512 || s.max_age != 5120 || s.delay != 3840) { return false; }
+    if s.hello_at != 0 && (s.hello_at <= s.now || s.hello_at - s.now > 512) { return false; }
     let mut previous = 0;
     let mut used = [false; 256];
     for &p in &s.ports {
@@ -109,9 +118,10 @@ fn valid(s: &State) -> bool {
             if !s.started || p.hold <= s.now || p.hold - s.now > 256 { return false; }
         } else if p.pending { return false; }
         if let Some(b) = p.best {
-            if !s.started || !profile(b) || b.age >= b.max_age || b.flags & 126 != 0
+            if !s.started || !profile(b.hello, b.max_age, b.delay) || b.age >= b.max_age
+                || b.age >= s.max_age || b.flags & 126 != 0
                 || b.port & 255 == 0 || p.expires <= s.now { return false; }
-            let duration = (b.max_age as u64) - (b.age as u64);
+            let duration = (s.max_age as u64) - (b.age as u64);
             if p.expires < duration || p.expires - s.now > duration { return false; }
         } else if p.expires != 0 { return false; }
     }
@@ -181,17 +191,30 @@ fn update(s: &State, old: Vector, now: u64, ingress: u16, received: Option<Bpdu>
     Ok((ports, accepted))
 }
 
-// Derive the payload at actual transmission time, including time spent on hold.
-fn announcement(bridge: u64, v: Vector, ports: &[Port], now: u64) -> Option<Bpdu> {
-    let mut b = local(bridge, v, 0);
-    if v.local == 0 { return Some(b); }
-    for &p in ports {
-        if p.id == v.local {
-            let root = p.best?;
-            b.age = tx_age(now, p.expires, root.max_age)?;
+// Timeout values come from accepted information on the elected root port.
+// A backup promoted by expiry uses the current values until it is refreshed.
+fn parameters(s: &State, v: Vector, refresh: Option<Bpdu>) -> Bpdu {
+    let mut b = local(s.bridge, v, 0);
+    if v.local != 0 {
+        if let Some(root) = refresh {
             b.max_age = root.max_age;
             b.hello = root.hello;
             b.delay = root.delay;
+        } else {
+            b.max_age = s.max_age;
+            b.hello = s.hello;
+            b.delay = s.delay;
+        }
+    }
+    b
+}
+
+// Derive the payload at actual transmission time, including time spent on hold.
+fn announcement(mut b: Bpdu, v: Vector, ports: &[Port], now: u64) -> Option<Bpdu> {
+    if v.local == 0 { return Some(b); }
+    for &p in ports {
+        if p.id == v.local {
+            b.age = tx_age(now, p.expires, b.max_age)?;
             return Some(b);
         }
     }
@@ -212,14 +235,27 @@ fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool
     let v = winner(now, s.bridge, &ports)?;
     let hello = v.local == 0 && s.hello_at <= now;
     let hello_at = if v.local != 0 { 0 } else if hello { clock(now, 512)? } else { s.hello_at };
-    let generate = hello || (accepted && v.local == ingress)
+    let refreshed = accepted && v.local == ingress;
+    let generate = hello || refreshed
         || old.root != v.root || old.cost != v.cost || old.local != v.local;
-    let message = announcement(s.bridge, v, &ports, now);
+    let values = parameters(s, v, if refreshed { rx } else { None });
+    let message = announcement(values, v, &ports, now);
     let mut roles = Vec::new();
     let mut send = Vec::new();
     let mut next = Vec::new();
     for &original in &ports {
         let mut p = original;
+        // A fresh record was timed with the received limit in record().
+        // Other records still use the previous bridge limit (§8.5.6.1).
+        if let Some(b) = p.best {
+            let limit = if accepted && p.id == ingress { b.max_age } else { s.max_age };
+            if limit != values.max_age {
+                let Some(end) = retime(now, p.expires, limit, values.max_age)
+                    else { return Err(Fault::Overflow); };
+                p.expires = end;
+                if end == 0 { p.best = None; }
+            }
+        }
         if p.hold <= now { p.hold = 0; }
         if p.id == v.local {
             roles.push(Role::Root);
@@ -245,7 +281,8 @@ fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool
         }
         next.push(p);
     }
-    Ok((State { bridge: s.bridge, ports: next, now, started: true, hello_at },
+    Ok((State { bridge: s.bridge, ports: next, now, started: true, hello_at,
+            max_age: values.max_age, hello: values.hello, delay: values.delay },
         Actions { root: v.root, cost: v.cost, root_port: v.local, roles, send }))
 }
 
@@ -265,7 +302,7 @@ fn perform(s: &State, event: Event<'_>) -> Result<(State, Actions), Fault>
         Event::Receive(now, ingress, bytes) => {
             if !s.started || ingress == 0 { return Err(Fault::Invalid); }
             let Some(b) = decode(bytes) else { return Err(Fault::Invalid); };
-            if !profile(b) { return Err(Fault::Invalid); }
+            if !profile(b.hello, b.max_age, b.delay) { return Err(Fault::Invalid); }
             transition(s, now, ingress, Some(b), false)
         }
     }
