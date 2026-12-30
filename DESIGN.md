@@ -266,7 +266,7 @@ bytes with protocol zero and type 0x80, ignoring version and any suffix.
 
 ## Simulator boundary
 
-The Go caller keeps a single [driver](driver/src/main.rt) process open. It
+The Go caller keeps a [driver](driver/src/main.rt) process open for a run. It
 provides the entire state on every request. This permits branching the same
 snapshot in a state search and avoids a foreign-code assumption in Rattler.
 
@@ -280,10 +280,20 @@ as u8 kind, u64 tick, u16 ingress, u16 byte length and payload. Start uses
 kind 0, zero ingress and empty payload. Receive uses kind 1. Diagnostic kind 2
 decodes and re-encodes a payload without changing state.
 
+Since v0.6.0 the static simulator follows each successful network delivery
+with a stateless accounting query, kind 7. It requires zero bridge ID, port
+count, tick and ingress. The exact 42-byte payload contains old root (u64),
+old cost (u32), new root (u64), new cost (u32), queue counts before and
+after (two u64 values), then the number of sends (u16). Malformed requests
+give Invalid. A well-formed query returns status 0 and one boolean byte.
+The [Rattler guard](convergence/src/lib.rt) subtracts one before computing
+the difference, so it never adds to an already maximal queue count.
+An invalid verdict stops the simulation.
+
 The response starts with a status byte. Invalid (1) and Overflow (2) have no
 body. Success (0) returns the state, root ID, u32 cost, u16 root port, one
 byte per role (Blocked 0, Root 1, Designated 2), u8 send count and pairs of
-port ID and 35-byte payload. Diagnostic success returns just the canonical
+port ID and 35-byte payload. Kind 2 success returns just the canonical
 payload after status. Truncated frames or I/O errors terminate the driver.
 
 Timed requests and responses extend the state after the port records
@@ -292,7 +302,7 @@ active Max Age, Hello Time and Forward Delay (u16). For each port append
 the expiry and Hold deadlines (u64) and a pending flag (u8). A successful
 response inserts the next deadline (u64, zero if idle) between this state
 and the actions. Timed mode adds kind 3 for Advance with empty payload
-and ingress zero. Kind 2 is reserved for the static diagnostic.
+and ingress zero. Kinds 2 and 7 are reserved for static diagnostics.
 
 FSM requests extend the timed state with one phase (u8), start tick and
 deadline (both u64) per port. The last two fields are zero outside Listening

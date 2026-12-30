@@ -12,14 +12,16 @@ for link repair, root loss and a dropped acknowledgement.
 The [fault simulator](DESIGN.md#fault-injection) in v0.5.0 adds scripted
 and seeded packet faults, restarts, partition and repair. It checks each
 component, saves failing plans and reduces reproducible failures.
+The [static convergence theorem](PROOFS.md#conditional-static-convergence)
+in v0.6.0 bounds successful deliveries and proves rank stabilization
+under explicit graph and trace assumptions. A separate proof rules out
+parent-pointer cycles in one snapshot. Full implementation refinement,
+transient forwarding safety and convergence with timers or faults remain open.
 Each further milestone needs its own test scenarios and proof statements.
 
-1. **Convergence proofs.** State fairness and network assumptions, define a
-   progress measure, prove stabilization and characterize transient safety.
-   Keep bounded searches as regression cases.
-2. **RSTP.** Add explicit protocol versions, roles and proposal/agreement.
+1. **RSTP.** Add explicit protocol versions, roles and proposal/agreement.
    Retain classic STP compatibility tests and document migration constraints.
-3. **HOP NOS.** Design a Go Linux adapter with explicit clock, receive,
+2. **HOP NOS.** Design a Go Linux adapter with explicit clock, receive,
    transmit and port-control boundaries. Start with trace replay and a
    read-only comparison. Test a separate integration in isolation before
    considering authority over forwarding state.

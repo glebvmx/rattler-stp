@@ -9,9 +9,9 @@ conformance or general convergence.
 ## Reference measurements
 
 The stand uses control A. It checks the contracts, theorem and typing files
-of eight libraries and the theorem and verdict of the program against
-[26 digests](ci/proofs.sha256). The first fifteen library digests match the
-[FSM release](https://github.com/glebvmx/rattler-stp/blob/v0.3.0/ci/proofs.sha256).
+of nine libraries and the theorem and verdict of the program against
+[29 digests](ci/proofs.sha256). The first 24 library digests match the
+[fault injection release](https://github.com/glebvmx/rattler-stp/blob/v0.5.0/ci/proofs.sha256).
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -64,9 +64,8 @@ events through tick 18048 before replay.
 
 ### Fault injection tests
 
-The [Go fault scheduler](sim/fault.go) runs the unchanged topology driver.
-All 26 verification digests carry over from v0.4.0. This release adds
-simulation tests only. AnTT does not cover the scheduler, restart policy,
+The [Go fault scheduler](sim/fault.go) uses the topology transition from
+v0.4.0. Fault campaigns are simulation tests. AnTT does not cover the scheduler, restart policy,
 component oracle or reduction algorithm. The finite searches above keep
 their original delivery assumptions.
 
@@ -84,6 +83,107 @@ one tick after restart. It checks that both saved traces reproduce the
 same failed checkpoint, that three faults reduce to the single restart
 and that the undisturbed run succeeds. A prematurely chosen observation
 can fail even with correct protocol behavior.
+
+## Conditional static convergence
+
+The [AnTT theorem `converges`](convergence/proofs/Network.antt) quantifies
+over a trace of natural-number labels and queue counts. For any vertex
+with the graph certificate below, every observation at or beyond the
+delivery bound has empty queues and the certified rank. The same bound
+works for all vertices. The proof has no bound on the number of vertices,
+path length or order of deliveries. Its premises describe the static
+protocol at the level of successful deliveries. The correspondence of
+the full implementation to those premises is tested.
+
+### How to instantiate the theorem
+
+Use a finite, connected, fixed graph of point-to-point cables between
+distinct bridges. IDs are unique. Each direction has the positive cost
+of its receiving port. Parallel cables are allowed. Use at most 255 ports
+per bridge, one cold start per bridge, and reliable, unmodified messages.
+All attempted path sums must fit in 32 bits, including stale and losing
+offers. There are no timers, faults, restarts or external advertisements.
+
+Let `l(t,v) = root × 2³² + cost`. Here `t` counts completed deliveries.
+The [rank and potential](convergence/specs/Lib.antt) are mathematical
+naturals. Lower rank wins. A better root can outweigh any representable
+cost increase. The [unique-fields lemma](convergence/proofs/Paths.antt)
+recovers both fields from rank equality when both costs fit.
+
+1. **Delivery and stopping.** Start with one announcement per directed
+   cable. Whenever work remains, take one frame, change only the receiver
+   and append its transmissions. A scheduler may choose any nonempty FIFO.
+   It must keep taking steps while work exists. Idle time is omitted.
+   An empty network stays empty and the execution is padded with unchanged
+   snapshots. The proof bounds successful deliveries, with no bound on
+   elapsed time or failed attempts.
+2. **Local accounting.** Let `M` be the sum of ranks and `Q` the total
+   number of queued frames. The [Delivery predicate](convergence/proofs/Progress.antt)
+   decomposes adjacent sums into the same remainder and the receiving
+   bridge's old and new ranks. The [Rattler guard](convergence/src/lib.rt)
+   checks a non-increasing rank, at most 255 sends, and
+   `Q' + 1 = Q + sent`. A send requires a strict improvement.
+   A tie on root and cost permits a port change without a send.
+3. **Origins.** Ranks never increase. A changed rank at v must be at
+   least the preceding rank of some sender u plus its edge cost w.
+   This permits delayed offers from a sender that has since improved.
+4. **Cables.** For each edge u → v, `p(t,a)` counts frames of rank a
+   in that direction. Counts are bounded by Q. A newly improved u with
+   strictly smaller rank than v announces its new rank on this edge.
+   When the last copy of a rank a leaves this queue, the resulting
+   rank at v is at most a + w. These are local send and receive rules.
+   Empty queues and eventual receipt of the optimum are conclusions.
+
+### From progress to the shortest path
+
+The [progress proof](convergence/proofs/Progress.antt) uses
+`Φ = 256 × M + Q`. Without improvement the queue shrinks by one.
+With improvement M drops by at least one and Q grows by at most 254.
+Thus every delivery strictly decreases Φ. The `remaining` lemma proves
+`Φ(t) + t ≤ Φ(0)` while work remains. At every `t ≥ Φ(0)` the queues
+are empty. The `stable` lemma shows that any observation unchanged on
+empty-queue steps is then constant. This conservative bound is generally
+far larger than the test budget.
+
+By induction, `covered` shows that a strictly improving edge
+`l(t,u) + w < l(t,v)` still has the sender's current rank in flight.
+A better sender announces again. For an unchanged sender the last copy
+could only disappear by relaxing the receiver. Thus after draining,
+`l(v) ≤ l(u) + w` on every edge. The [walk proof](convergence/proofs/Paths.antt)
+sums these inequalities along an arbitrary finite path.
+
+Independently choose a graph function D below the initial labels, with
+`D(v) ≤ D(u) + w` on every edge. The `lower` lemma preserves this
+bound by induction using Origins. Supply a path from the initial root
+candidate r to the target whose total cost C satisfies
+`D(target) = rank(r,C)`. The walk gives the matching upper bound at
+rest. One standard certificate takes the minimum bridge ID for r,
+shortest distances for the costs of D and a shortest path to each
+vertex. The graph certificate talks only about the graph and boot
+labels. Constructing those paths and distances for arbitrary graphs
+is outside AnTT coverage. The simulator uses a separate Dijkstra oracle.
+
+### Safety and proof boundary
+
+`transient` proves that a positive-length parent walk in **one snapshot**
+cannot return to its starting bridge. Each parent currently has rank no
+greater than its retained advertisement, and the child added a positive
+cost. This implies strict descent. At triangle startup every endpoint is
+Designated and there are no parent pointers. Enabling traffic immediately
+on all such endpoints would create a forwarding cycle. This test of the
+static roles makes no claim about the timed port state machine.
+
+The theorem covers root identity and cost. It does not prove a network-wide
+tie-break result, designated roles, a forwarding tree, or the refinement
+of every `step` call, encoder and queue operation into these hypotheses.
+The [static monitor](sim/progress.go) checks boot and delivered snapshots,
+including provenance, pending improvements, parent links and FIFO changes.
+It compares an exact global potential decrease with the local driver verdict.
+The [accounting tests](sim/accounts_test.go) cover 1,032 paired inputs and
+43 invalid payload lengths. These runtime checks and the independent
+terminal oracle are tests. The timed, FSM, topology and fault modes can
+increase rank, generate periodic traffic or discard queued information.
+The delivery theorem does not apply to them.
 
 ## AnTT contracts and lemmas
 
@@ -249,11 +349,12 @@ age-suppressed replies, port role changes, coincident expirations, a
 full table, MAC moves and overflow. An [independent Go map](sim/change.go)
 checks the returned sorted entries against each observation and both age limits.
 
-There are nine negative controls. Seven make deliberately false claims
+There are ten negative controls. Seven make deliberately false claims
 about cost, tie-breaking, byte order, deadline overflow, the Max Age
 boundary, a stale winner and early forwarding. The two topology controls
 claim that TCA leaves a retry armed and that an entry is live at its exact
-expiry tick.
+expiry tick. The [static progress control](tests/bad_progress/src/main.rt)
+claims a bridge can replace a delivered frame without improving its rank.
 Each must fail at its own postcondition.
 
 ## Verification

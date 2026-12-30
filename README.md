@@ -24,9 +24,19 @@ order, election, checked arithmetic, BPDU encoding, timers, local
 [port state transitions](gate/src/lib.rt), topology notifications and
 [dynamic MAC ageing](fdb/src/lib.rt).
 
-**Research use only.** Transient loop freedom and general convergence
-remain open. The project
-does not control a switch.
+### What converges?
+
+For a fixed lossless network, [AnTT proves a conditional bound](PROOFS.md#conditional-static-convergence)
+on successful static deliveries. Under the documented local rules and
+shortest-path certificate, the queues drain and every bridge settles on
+the minimum root and its shortest path cost. The proof also excludes
+cycles of parent pointers in a single snapshot. The static simulator
+checks the progress conditions at each delivery using both the Rattler
+driver and an independent Go calculation.
+
+**Research use only.** The theorem excludes timers and faults.
+General convergence and transient forwarding safety remain open.
+The project does not control a switch.
 
 ## Run the example
 
@@ -40,6 +50,7 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
+Use a matching driver from v0.6.0 for static delivery accounting.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget
