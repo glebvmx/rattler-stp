@@ -1,0 +1,22 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use Bool, true, false, ℕ, ◌≡◌, ◌<◌, ◌≤◌
+from Rattle.migration.specs use latched, legacy
+
+pub guard-stays : (guard rx : Bool) → latched true false guard rx ≡ true
+guard-stays guard rx = grind_qf
+
+pub guard-trips : (old : Bool) → latched old false true true ≡ true
+guard-trips old = grind_qf
+
+pub config-selects-classic : (old : Bool) (t end : ℕ) →
+    legacy old t end true false false ≡ true
+config-selects-classic old t end = grind_qf
+
+pub hold : (t end : ℕ) → t < end → legacy true t end false true false ≡ true
+hold t end before = grind_qf
+
+pub resume : (t end : ℕ) → end ≤ t → legacy true t end false true false ≡ false
+resume t end reached = grind_qf
+
+pub probe : (t end : ℕ) → legacy true t end false false true ≡ false
+probe t end = grind_qf

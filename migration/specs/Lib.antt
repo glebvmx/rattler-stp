@@ -1,0 +1,9 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use Bool, true, false, cond, not, ltb, eqb, ℕ, ◌&&◌, ◌||◌
+
+abbrev pub latched : Bool → Bool → Bool → Bool → Bool
+latched prior reset guarded received = (prior && not reset) || (guarded && received)
+
+abbrev pub legacy : Bool → ℕ → ℕ → Bool → Bool → Bool → Bool
+legacy classic now until config rapid check =
+    not check && (config || (classic && (not rapid || ltb now until)))

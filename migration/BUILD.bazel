@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "migration",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//:stp",
+        "//codec:bpdu",
+        "//rstime:rstime",
+        "//gate:gate",
+        "//rapid:rapid",
+        "//rstbpdu:rstbpdu",
+        "//timers:timers",
+        "@rattle//library/std",
+    ],
+)

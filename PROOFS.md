@@ -9,9 +9,9 @@ conformance or general convergence.
 ## Reference measurements
 
 The stand uses control A. It checks the contracts, theorem and typing files
-of twelve libraries and the theorem and verdict of the program against
-[38 digests](ci/proofs.sha256). The first 33 library digests match the
-[RSTP cold-start release](https://github.com/glebvmx/rattler-stp/blob/v0.7.0/ci/proofs.sha256).
+of thirteen libraries and the theorem and verdict of the program against
+[41 digests](ci/proofs.sha256). The first 36 library digests match the
+[timed RSTP release](https://github.com/glebvmx/rattler-stp/blob/v0.8.0/ci/proofs.sha256).
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -83,6 +83,37 @@ one tick after restart. It checks that both saved traces reproduce the
 same failed checkpoint, that three faults reduce to the single restart
 and that the undisturbed run succeeds. A prematurely chosen observation
 can fail even with correct protocol behavior.
+
+## Port migration
+
+**AnTT.** The [policy lemmas](migration/proofs/Safety.antt) check the
+guard latch, classic selection, hold boundary and explicit probe on
+functions called by [the implementation](migration/src/lib.rt). The step
+contract checks monotone time and rollback on error. These local results
+do not prove the composition with the timed protocol, correct processing
+of every packet, Linux behaviour or mixed-network convergence.
+
+**Tests.** PCG(seed, 9), seeds 1–1000, produces 99,000 events before
+replay. The [chain](sim/migration_network.go) has a scripted classic
+source and two running Rattler bridges. Checks include per-port isolation,
+both delay boundaries, root cost, the forwarding tree and replay.
+Separate driver tests exercise guard, reset, mcheck, malformed frames and
+overflow. There is no new exhaustive state search for this mode.
+
+**Linux guest.** [TestLinuxBridge](sim/migration_linux_test.go) passes two
+actual driver transmissions into a NIC-less QEMU guest. A Linux
+6.12.122+deb13-amd64 bridge retained its local root on inferior information,
+then selected the superior root on port 1 with cost 4. The driver processed
+a captured kernel Configuration BPDU in both priority orders. This is a
+bidirectional payload and election test using local veth interfaces.
+It exercises neither an external switch nor Linux RSTP.
+
+The full stand additionally needs an x86-64 Linux kernel, its matching
+bridge and veth modules, QEMU with TCG, iproute2, kmod, cpio, gzip, xz
+and zstd. See [the guest launcher](guest/run.sh) for paths. Set `QEMU`
+to the executable, `KVER` and `KERNEL` to select an installed kernel
+and `QEMU_BIOS` if needed. No host interface or privileged host setup is
+required. The stand requires both guest and reverse-direction receipts.
 
 ## Timed RSTP recovery
 
@@ -441,7 +472,7 @@ age-suppressed replies, port role changes, coincident expirations, a
 full table, MAC moves and overflow. An [independent Go map](sim/change.go)
 checks the returned sorted entries against each observation and both age limits.
 
-There are twelve negative controls. Seven make deliberately false claims
+There are thirteen negative controls. Seven make deliberately false claims
 about cost, tie-breaking, byte order, deadline overflow, the Max Age
 boundary, a stale winner and early forwarding. The two topology controls
 claim that TCA leaves a retry armed and that an entry is live at its exact
@@ -450,6 +481,7 @@ claims a bridge can replace a delivered frame without improving its rank.
 The [rapid control](tests/bad_rapid/src/main.rt) claims a waiting
 Designated port can take the fast path without a matching echo.
 The [lease control](tests/bad_lease/src/main.rt) claims a peer is fresh at expiry.
+The [guard control](tests/bad_guard/src/main.rt) claims a latched guard can clear without reset.
 Each must fail at its own postcondition.
 
 ## Verification

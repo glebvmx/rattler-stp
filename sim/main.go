@@ -68,7 +68,7 @@ func run(d *driver, name, replay string, budget, count int, seed uint64) error {
 }
 
 func main() {
-	mode := flag.String("mode", "static", "static, timed, fsm, topology, faults, rstp or rstp-timed")
+	mode := flag.String("mode", "static", "static, timed, fsm, topology, faults, rstp, rstp-timed or migration")
 	name := flag.String("case", "", "pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup, topology link-cut, root-loss and tcn-retry, faults drop, duplicate, delay, reorder, restart, partition and mixed, rstp-timed single-link, root-loss, delayed and lost-hellos")
 	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN (delivery), tick@tN (timer), tick@dN/tick@uN (link down/up), or JSON trace path in faults mode")
 	save := flag.String("save", "", "write one fault plan to a new JSON file")
@@ -88,6 +88,12 @@ func main() {
 		d, err = openDriver()
 		if err == nil {
 			switch *mode {
+			case "migration":
+				if *replay != "" || *name != "" {
+					err = fmt.Errorf("migration uses -random and -seed")
+				} else {
+					err = runMixed(d, *count, *seed)
+				}
 			case "rstp-timed":
 				if *replay != "" {
 					err = fmt.Errorf("rstp-timed uses -case or -seed for replay")

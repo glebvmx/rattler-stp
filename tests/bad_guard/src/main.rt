@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. Guard can recover on its own without an explicit reset.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    if migration::latched(true, false, false, false) { 0 } else { 1 }
+}

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLinuxBridge(t *testing.T) {
+	if testing.Short() || os.Getenv("STP_LINUX_GUEST") != "1" {
+		t.Skip("requires STP_LINUX_GUEST=1 and the isolated Linux guest")
+	}
+	d, err := openDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := false
+	t.Cleanup(func() {
+		if err := d.close(); err != nil {
+			t.Error(err)
+		}
+		if complete && !t.Failed() {
+			fmt.Println("BIDIRECTIONAL_STP_OK")
+		}
+	})
+
+	const (
+		inferior = 0x9000020000000003
+		linux    = 0x8000020000000002
+		superior = 0x7000020000000001
+		p        = 0x8001
+	)
+	onePort := func(id uint64) bridge {
+		return bridge{id: id, ports: []port{{id: p, cost: 4}}}
+	}
+	step := func(b mixedBridge, e event) (mixedBridge, []mixedAction) {
+		t.Helper()
+		next, tx, err := d.mixedStep(b, e, 0)
+		if err != nil {
+			t.Fatalf("bridge %016x event %+v: %v", b.id, e, err)
+		}
+		return next, tx
+	}
+	receiveFirst := func(id uint64, config []byte) mixedBridge {
+		t.Helper()
+		var b mixedBridge
+		b.bridge = onePort(id)
+		b, _ = step(b, event{kind: start})
+		b, _ = step(b, event{receive, 1, p, config})
+		if !b.modes[0].classic {
+			t.Fatalf("bridge %016x did not migrate on Configuration BPDU %x", id, config)
+		}
+		return b
+	}
+
+	// Migrate both ports without displacing either local root. Only actual
+	// Hello transmissions from the driver are delivered to the kernel.
+	worse := mixedConfig(onePort(0xa000020000000004))
+	var offers strings.Builder
+	for _, id := range []uint64{inferior, superior} {
+		b := receiveFirst(id, worse[:])
+		b, tx := step(b, event{kind: advance, now: helloTicks})
+		if b.root != id || len(tx) != 1 || tx[0].port != p || len(tx[0].data) != frameLen ||
+			be.Uint32(tx[0].data) != 0 || be.Uint64(tx[0].data[5:]) != id {
+			t.Fatalf("expected classic Hello from %016x, got %+v", id, tx)
+		}
+		fmt.Fprintf(&offers, "%x\n", tx[0].data)
+	}
+	filename := filepath.Join(t.TempDir(), "offers")
+	if err := os.WriteFile(filename, []byte(offers.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "../guest/run.sh", filename)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	fmt.Print(string(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "LINUX_") {
+			records = append(records, line)
+		}
+	}
+	if len(records) != 5 || !strings.HasPrefix(records[0], "LINUX_KERNEL=") ||
+		!strings.HasPrefix(records[1], "LINUX_BPDU=") ||
+		records[2] != "LINUX_ROOT=8000020000000002 port=0 cost=0" ||
+		records[3] != "LINUX_ROOT=7000020000000001 port=1 cost=4" || records[4] != "LINUX_STP_OK" {
+		t.Fatalf("unexpected Linux guest report %q", records)
+	}
+	payload, err := hex.DecodeString(strings.TrimPrefix(records[1], "LINUX_BPDU="))
+	if err != nil || len(payload) != frameLen || be.Uint32(payload) != 0 ||
+		be.Uint64(payload[5:]) != linux || be.Uint64(payload[17:]) != linux {
+		t.Fatalf("invalid Linux Configuration BPDU %q", records[1])
+	}
+
+	// Start from fresh snapshots so no earlier migration can mask a missed RX.
+	child := receiveFirst(inferior, payload)
+	if child.root != linux || child.cost != 4 || child.parent != p || child.roles[0] != rootPort {
+		t.Fatalf("inferior bridge did not select Linux: %+v", child)
+	}
+	root := receiveFirst(superior, payload)
+	if root.root != superior || root.cost != 0 || root.parent != 0 || root.roles[0] != designated {
+		t.Fatalf("superior bridge did not remain root: %+v", root)
+	}
+	complete = true
+}

@@ -420,8 +420,7 @@ fn live_state(input: &mut &[u8]) -> Option<rstime::State> {
     Some(rstime::State { bridge, ports, gates, clocks, started, now, hello_at })
 }
 
-fn live_response(state: rstime::State, result: &rstime::Output) -> Option<Vec<u8>> {
-    let deadline = rstime::due(&state);
+fn live_response(state: rstime::State, result: &rstime::Output, deadline: u64) -> Option<Vec<u8>> {
     let rstime::State { bridge, ports, gates, clocks, started, now, hello_at } = state;
     if clocks.len() != ports.len() || result.flush.len() != ports.len() { return None; }
     let base = rapid::State { bridge, ports, gates, started, now };
@@ -457,7 +456,58 @@ fn live_request(mut input: &[u8], now: u64, ingress: u16) -> Option<Vec<u8>> {
     };
     let (next, result) = rstime::step(state, event);
     match result {
-        Ok(output) => live_response(next, &output),
+        Ok(output) => {
+            let deadline = rstime::due(&next);
+            live_response(next, &output, deadline)
+        }
+        Err(Fault::Invalid) => None,
+        Err(Fault::Overflow) => Some(vec![2u8]),
+    }
+}
+
+// Kind 11 preserves the timed envelope and adds port-local migration state.
+fn mixed_request(mut input: &[u8], now: u64, ingress: u16) -> Option<Vec<u8>> {
+    let live = live_state(&mut input)?;
+    let mut modes = Vec::new();
+    for _p in &live.ports {
+        let bits = byte(&mut input)?;
+        if bits > 15 { return None; }
+        modes.push(migration::Mode { classic: bits & 1 != 0, edge: bits & 2 != 0,
+            guard: bits & 4 != 0, tripped: bits & 8 != 0, until: wide(&mut input)? });
+    }
+    let kind = byte(&mut input)?;
+    if kind != 1 && input.len() != 0 { return None; }
+    if (kind == 0 || kind == 3) != (ingress == 0) { return None; }
+    let event = match kind {
+        0 => migration::Event::Start(now),
+        1 => {
+            let epoch = wide(&mut input)?;
+            migration::Event::Receive(now, ingress, epoch, input)
+        }
+        3 => migration::Event::Advance(now),
+        4 => migration::Event::Disable(now, ingress),
+        5 => migration::Event::Enable(now, ingress),
+        6 => migration::Event::Mcheck(now, ingress),
+        7 => migration::Event::ResetGuard(now, ingress),
+        _ => return None,
+    };
+    let (next, result) = migration::step(migration::State { live, modes }, event);
+    match result {
+        Ok(output) => {
+            let deadline = migration::due(&next);
+            let migration::State { live, modes } = next;
+            let mut out = live_response(live, &output, deadline)?;
+            for m in &modes {
+                let mut bits = 0u8;
+                if m.classic { bits = bits | 1; }
+                if m.edge { bits = bits | 2; }
+                if m.guard { bits = bits | 4; }
+                if m.tripped { bits = bits | 8; }
+                out.push(bits);
+                out.extend_from_slice(&m.until.to_be_bytes());
+            }
+            Some(out)
+        }
         Err(Fault::Invalid) => None,
         Err(Fault::Overflow) => Some(vec![2u8]),
     }
@@ -490,6 +540,10 @@ fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
         9 => {
             if s.bridge != 0 || s.ports.len() != 0 { return None; }
             return rapid_request(input, now, ingress);
+        }
+        11 => {
+            if s.bridge != 0 || s.ports.len() != 0 { return None; }
+            return mixed_request(input, now, ingress);
         }
         10 => {
             if s.bridge != 0 || s.ports.len() != 0 { return None; }

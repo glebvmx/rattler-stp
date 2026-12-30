@@ -4,8 +4,8 @@ set -euo pipefail
 export GOTOOLCHAIN=local GOPROXY=off GOWORK=off GOENV=off CGO_ENABLED=0
 
 test "$(git rev-parse HEAD)" = "${EXPECTED_SHA:?set EXPECTED_SHA}"
-for script in ci/*.sh; do bash -n "$script"; done
-test -z "$(gofmt -l sim)"
+for script in ci/*.sh guest/run.sh; do bash -n "$script"; done
+test -z "$(gofmt -l sim guest)"
 go vet ./...
 go test -short -count=1 -v ./...
 for f in README.md README.ru.md PROOFS.md DESIGN.md ROADMAP.md LICENSE NOTICE; do

@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Port-local compatibility policy around the timed rapid state machine.
+#![total]
+
+use stp::Fault;
+use gate::Gate;
+use rstime::{Clock, Output};
+
+#[derive(Clone, Copy)]
+pub struct Mode {
+    pub classic: bool,
+    pub edge: bool,
+    pub guard: bool,
+    pub tripped: bool,
+    pub until: u64,
+}
+
+#[derive(Drop)]
+pub struct State {
+    pub live: rstime::State,
+    pub modes: Vec<Mode>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event<'a> {
+    Start(u64),
+    Advance(u64),
+    Receive(u64, u16, u64, &'a [u8]),
+    Disable(u64, u16),
+    Enable(u64, u16),
+    Mcheck(u64, u16),
+    ResetGuard(u64, u16),
+}
+
+pub fn latched(prior: bool, reset: bool, guarded: bool, received: bool) -> bool
+    ensures { result ≡ specs.latched prior reset guarded received }
+{
+    (prior && !reset) || (guarded && received)
+}
+
+pub fn legacy(classic: bool, now: u64, until: u64, config: bool, rapid: bool, check: bool) -> bool
+    ensures { result ≡ specs.legacy classic now until config rapid check }
+{
+    !check && (config || (classic && (!rapid || now < until)))
+}
+
+pub fn due(s: &State) -> u64 {
+    let mut t = rstime::due(&s.live);
+    for m in &s.modes {
+        if m.until != 0 && (t == 0 || m.until < t) { t = m.until; }
+    }
+    t
+}
+
+fn config(bytes: &[u8]) -> Option<bpdu::Bpdu> {
+    if bytes.len() != 35 || bytes[2] != 0 || bytes[4] & 126 != 0 { return None; }
+    let b = bpdu::decode(bytes)?;
+    if b.hello != 512 || b.delay != 3840 || b.max_age != 5120 { return None; }
+    Some(b)
+}
+
+fn received(bytes: &[u8]) -> bool {
+    if bytes.len() < 4 || bytes[0] != 0 || bytes[1] != 0 { return false; }
+    (bytes[2] == 0 && (bytes[3] == 0 || bytes[3] == 128)) ||
+        (bytes[2] == 2 && bytes[3] == 2)
+}
+
+// Classic slots use exactly 35 octets followed by a zero padding byte.
+// A classic Root port never transmits a rapid heartbeat or an Agreement.
+fn wire(modes: &[Mode], live: &rstime::State, out: &mut Output) -> Result<(), Fault> {
+    let mut sent = 0;
+    let mut send = Vec::new();
+    for i in 0..live.ports.len() {
+        if i >= live.ports.len() || i >= modes.len() || i >= out.actions.roles.len() {
+            return Err(Fault::Invalid);
+        }
+        let id = live.ports[i].id;
+        if sent < out.actions.send.len() && out.actions.send[sent].port == id {
+            let mut tx = out.actions.send[sent];
+            sent += 1;
+            if modes[i].classic {
+                if out.actions.roles[i] != 2 { continue; }
+                let Some(mut b) = rstbpdu::decode(&tx.payload) else { return Err(Fault::Invalid); };
+                b.flags = b.flags & 1;
+                let bytes = bpdu::encode(b);
+                for j in 0..35 {
+                    if j >= 35 { return Err(Fault::Invalid); }
+                    tx.payload[j] = bytes[j];
+                }
+            } else if modes[i].edge {
+                tx.payload[4] = 60 | (tx.payload[4] & 1);
+            }
+            send.push(tx);
+        }
+    }
+    if sent != out.actions.send.len() { return Err(Fault::Invalid); }
+    out.actions.send = send;
+    Ok(())
+}
+
+fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
+    ensures { (x : _) → result ≡ Ok x → s.now.live.now ≤ x.0.live.now }
+{
+    let empty: &[u8] = &[];
+    let (now, target, rx, epoch, bytes, probe, reset, advance) = match event {
+        Event::Start(t) => (t, 0, false, 0, empty, false, false, false),
+        Event::Advance(t) => (t, 0, false, 0, empty, false, false, true),
+        Event::Disable(t, id) => (t, id, false, 0, empty, false, false, false),
+        Event::Enable(t, id) => (t, id, false, 0, empty, false, false, false),
+        Event::Mcheck(t, id) => (t, id, false, 0, empty, true, false, false),
+        Event::ResetGuard(t, id) => (t, id, false, 0, empty, false, true, false),
+        Event::Receive(t, id, e, data) => (t, id, true, e, data, false, false, false),
+    };
+    let n = s.live.ports.len();
+    if n > 255 || s.modes.len() != n || s.live.clocks.len() != n || s.live.gates.len() != n ||
+        !timers::allowed(s.live.now, now, due(s), advance) { return Err(Fault::Invalid); }
+    let classic = config(bytes);
+    let rapid = rstbpdu::decode(bytes);
+    let mut modes = Vec::new();
+    let mut gates = Vec::new();
+    let mut ports = Vec::new();
+    let mut clocks = Vec::new();
+    let mut trip = false;
+    let mut ignore = false;
+    let mut found = false;
+    for i in 0..n {
+        if i >= s.live.ports.len() || i >= s.modes.len() || i >= s.live.clocks.len() ||
+            i >= s.live.gates.len() { return Err(Fault::Invalid); }
+        let p = s.live.ports[i];
+        let mut m = s.modes[i];
+        let mut g = s.live.gates[i];
+        let c = s.live.clocks[i];
+        if p.id % 256 == 0 || (m.guard && !m.edge) || (m.edge && (m.classic || p.best.is_some())) ||
+            (m.tripped && (!m.guard || g.phase != 0)) || (!s.live.started && (m.tripped || m.classic)) ||
+            (m.until != 0 && (!m.classic || m.until <= s.live.now || m.until - s.live.now > 768)) {
+            return Err(Fault::Invalid);
+        }
+        if m.until <= now { m.until = 0; }
+        if p.id == target {
+            found = true;
+            if m.tripped != reset || (probe && (m.edge || g.phase == 0)) ||
+                (rx && (g.phase == 0 || epoch != c.epoch || !received(bytes))) {
+                return Err(Fault::Invalid);
+            }
+            m.tripped = latched(m.tripped, reset, m.guard, rx);
+            trip = m.tripped;
+            if !trip && rx && classic.is_none() && rapid.is_none() { return Err(Fault::Invalid); }
+            let old = m.classic;
+            m.classic = legacy(old, now, m.until, classic.is_some(), rapid.is_some(), probe);
+            ignore = m.classic && rapid.is_some();
+            if !m.classic { m.until = 0; }
+            else if classic.is_some() {
+                let Some(end) = timers::deadline(now, 768) else { return Err(Fault::Overflow); };
+                m.until = end;
+            }
+            if trip {
+                m.classic = false;
+                m.until = 0;
+            } else if rx && (m.edge || old != m.classic) {
+                // Never inherit a forwarding permission across a change of profile.
+                // An edge or classic port has no outstanding rapid proposal.
+                if let Some(b) = rapid {
+                    if b.flags & 254 == 120 { ignore = true; }
+                }
+                m.edge = false;
+                g = Gate { phase: 1, since: 0, due: 0 };
+            }
+        }
+        modes.push(m);
+        ports.push(p);
+        clocks.push(c);
+        gates.push(g);
+    }
+    if (target != 0 && !found) || (target == 0 && (rx || probe || reset)) { return Err(Fault::Invalid); }
+    let inner = rstime::State { bridge: s.live.bridge, ports, gates, clocks,
+        started: s.live.started, now: s.live.now, hello_at: s.live.hello_at };
+    let (mut live, result) = match event {
+        Event::Start(t) => rstime::step(inner, rstime::Event::Start(t)),
+        Event::Advance(t) => rstime::step(inner, rstime::Event::Advance(t)),
+        Event::Disable(t, id) => rstime::step(inner, rstime::Event::Disable(t, id)),
+        Event::Enable(t, id) | Event::ResetGuard(t, id) => rstime::step(inner, rstime::Event::Enable(t, id)),
+        Event::Mcheck(t, id) => rstime::step(inner, rstime::Event::Disable(t, id)),
+        Event::Receive(t, id, generation, data) => {
+            if trip { rstime::step(inner, rstime::Event::Disable(t, id)) }
+            else if ignore { rstime::step(inner, rstime::Event::Advance(t)) }
+            else if let Some(mut b) = classic {
+                b.flags = 12 | (b.flags & 1);
+                let frame = rstbpdu::encode(b);
+                rstime::step(inner, rstime::Event::Receive(t, id, generation, &frame))
+            } else { rstime::step(inner, rstime::Event::Receive(t, id, generation, data)) }
+        }
+    };
+    let mut out = result?;
+    if probe {
+        let (again, enabled) = rstime::step(live, rstime::Event::Enable(now, target));
+        let tx = enabled?;
+        live = again;
+        out.actions = tx.actions;
+    }
+    for i in 0..n {
+        if i >= modes.len() || i >= s.live.gates.len() || i >= live.gates.len() ||
+            i >= live.clocks.len() || i >= out.flush.len() { return Err(Fault::Invalid); }
+        if modes[i].edge && live.gates[i].phase != 0 {
+            let Some(end) = timers::deadline(now, 1536) else { return Err(Fault::Overflow); };
+            let c = live.clocks[i];
+            live.clocks[i] = Clock { expires: end, epoch: c.epoch, tc_until: 0 };
+            live.gates[i] = Gate { phase: 4, since: 0, due: 0 };
+        }
+        if gate::learn(s.live.gates[i]) && !gate::learn(live.gates[i]) { out.flush[i] = true; }
+    }
+    wire(&modes, &live, &mut out)?;
+    Ok((State { live, modes }, out))
+}
+
+pub fn step(s: State, event: Event<'_>) -> (State, Result<Output, Fault>)
+    ensures { s.live.now ≤ result.0.live.now }
+    ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ s }
+{
+    match apply(&s, event) {
+        Err(err) => (s, Err(err)),
+        Ok((next, out)) => (next, Ok(out)),
+    }
+}

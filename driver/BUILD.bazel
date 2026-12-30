@@ -9,6 +9,7 @@ rattle_binary(
         "//convergence:convergence",
         "//fdb:fdb",
         "//gate:gate",
+        "//migration:migration",
         "//rapid:rapid",
         "//rstime:rstime",
         "//rstbpdu:rstbpdu",

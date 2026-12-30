@@ -22,7 +22,10 @@ frames, explicit roles, synchronization and Proposal/Agreement for a reliable
 point-to-point cold start. Classic STP remains a separate tested mode.
 The [timed RSTP model](DESIGN.md#timed-rstp-recovery) in v0.8.0 adds periodic
 Hello, expiry, fail-closed ports, TC flush requests, link cuts and repair.
-Mixed-version migration, edge handling and proofs for timed recovery remain open.
+The [migration experiment](DESIGN.md#port-migration) in v0.9.0 adds a
+classic upstream, per-port mcheck, edge handling and BPDU Guard. The
+isolated Linux bridge test covers Configuration BPDU exchange. Timed
+recovery proofs and full mixed-version operation remain open.
 
 ## Next milestone
 

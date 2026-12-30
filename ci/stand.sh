@@ -28,11 +28,11 @@ build() {
         build --override_module="rattle=$tools/rattle" --repository_cache="$work/repository-cache" \
         --repository_disable_download --jobs=1 --color=no --curses=no --show_progress_rate_limit=30 "$@" 9>&-
 }
-build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //fdb:fdb //change:change //convergence:convergence //rstbpdu:rstbpdu //rapid:rapid //rstime:rstime //driver:driver
+build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //fdb:fdb //change:change //convergence:convergence //rstbpdu:rstbpdu //rapid:rapid //rstime:rstime //migration:migration //driver:driver
 cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
 (
     cd bazel-bin
-    for crate in codec/bpdu election/election stp timers/timers gate/gate timed/timed fdb/fdb change/change convergence/convergence rstbpdu/rstbpdu rapid/rapid rstime/rstime; do
+    for crate in codec/bpdu election/election stp timers/timers gate/gate timed/timed fdb/fdb change/change convergence/convergence rstbpdu/rstbpdu rapid/rapid rstime/rstime migration/migration; do
         for ext in contracts theorem typing; do
             test -s "$crate.$ext"
             sha256sum "$crate.$ext"
@@ -46,7 +46,7 @@ cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
     sha256sum driver/driver.theorem driver/driver.verdict
 ) > "$out/proofs.sha256"
 cmp ci/proofs.sha256 "$out/proofs.sha256"
-for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate bad_tcn bad_fdb bad_progress bad_rapid bad_lease; do
+for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate bad_tcn bad_fdb bad_progress bad_rapid bad_lease bad_guard; do
     log="$out/$name.log"
     if build "//tests/$name:$name" >"$log" 2>&1; then
         echo "False postcondition accepted in $name" >&2
@@ -58,6 +58,7 @@ for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate 
     echo "Rejected $name"
 done
 export STP_DRIVER="$root/bazel-bin/driver/driver"
+export STP_LINUX_GUEST=1
 go test -timeout=20m -count=1 -v ./sim | tee "$out/tests.log"
 for t in codec configuration local_tie overflow budget networks; do
     grep -q -- "--- PASS: TestRattler/$t " "$out/tests.log"
@@ -90,6 +91,15 @@ for name in pair parallel triangle ring diamond redundant isolated single-link r
     grep -q "^rstp-timed $name until=.* replay=ok$" "$out/tests.log"
 done
 grep -qx "rstp-timed random cases=1000 first_seed=1 events=829494 replay=ok" "$out/tests.log"
+for t in MixedWire MixedChain MixedDriver MixedNetworks LinuxBridge; do
+    grep -q -- "--- PASS: Test$t " "$out/tests.log"
+done
+for t in hold mcheck edge unsolicited guard invalid; do
+    grep -q -- "--- PASS: TestMixedDriver/$t " "$out/tests.log"
+done
+grep -qx "migration random cases=1000 first_seed=1 events=99000 replay=ok" "$out/tests.log"
+grep -qx LINUX_STP_OK "$out/tests.log"
+grep -qx BIDIRECTIONAL_STP_OK "$out/tests.log"
 for t in hold suppressed retry reclassify late_ack new_sender root_change fdb capacity invalid overflow; do
     grep -q -- "--- PASS: TestChangeDriver/$t " "$out/tests.log"
 done

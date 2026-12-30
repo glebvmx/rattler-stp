@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
-**v0.8.0** adds [timed RSTP recovery](#timed-rstp-recovery).
+**v0.9.0** adds [per-port migration](#port-migration), edge ports and BPDU Guard.
 Classic STP remains the default.
 
 Which of two equal-cost links should a bridge use to reach the root? In the
@@ -53,11 +53,26 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use the matching v0.8.0 driver for all modes.
+Use the matching v0.9.0 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget
 returns a failure with a replay prefix.
+
+## Port migration
+
+```sh
+go run ./sim -mode migration -random 1000 -seed 1
+```
+
+The middle bridge hears a classic root on one port while exchanging rapid
+BPDUs with the next bridge on another. Only the classic port waits through
+two Forward Delays. The [per-port policy](DESIGN.md#port-migration) also
+supports explicit `mcheck`, edge forwarding and latched BPDU Guard.
+[Stand results](PROOFS.md#port-migration) include bidirectional Configuration
+BPDU tests with a Linux kernel bridge inside a disposable VM. They cover
+root selection and a fixed timer profile. Mixed TCN/TCA and production
+switch control remain outside this experiment.
 
 ## Timed RSTP recovery
 

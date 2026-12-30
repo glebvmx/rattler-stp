@@ -65,12 +65,22 @@ func (d *driver) liveStep(b liveBridge, e event, epoch uint64) (liveBridge, []ra
 
 // Check the wire profile while preserving all flag bits for the protocol.
 func liveProfile(f []byte) bool {
-	return len(f) == 36 && be.Uint32(f) == 0x00000202 && f[35] == 0 &&
+	return liveFields(f) && be.Uint32(f) == 0x00000202
+}
+
+func liveFields(f []byte) bool {
+	return len(f) == 36 && f[35] == 0 &&
 		be.Uint16(f[25:])&4095 != 0 && be.Uint16(f[27:]) < 5120 && be.Uint16(f[29:]) == 5120 &&
 		be.Uint16(f[31:]) == 512 && be.Uint16(f[33:]) == 3840
 }
 
 func parseLive(b liveBridge, tick uint64, raw []byte) (liveBridge, []rapidAction, error) {
+	return parseLiveOutput(b, tick, raw, 0, func(_ int, f []byte) bool { return liveProfile(f) })
+}
+
+// Retained vectors are always RSTP. Only the TX format and an additional
+// migration deadline vary between the two envelopes.
+func parseLiveOutput(b liveBridge, tick uint64, raw []byte, migrationDue uint64, validTX func(int, []byte) bool) (liveBridge, []rapidAction, error) {
 	n := len(b.ports)
 	tail := 16 + 25*n
 	if n > 255 || len(raw) < 18+60*n+15+n+tail || be.Uint64(raw) != b.id || int(raw[8]) != n ||
@@ -90,6 +100,9 @@ func parseLive(b liveBridge, tick uint64, raw []byte) (liveBridge, []rapidAction
 		return b, nil, errors.New("invalid timed RSTP Hello clock")
 	}
 	first := next.helloAt
+	if migrationDue != 0 && migrationDue < first {
+		first = migrationDue
+	}
 	for i, p := range b.ports {
 		if be.Uint16(raw) != p.id || be.Uint16(raw[2:]) != p.cost || raw[4] > 1 || raw[40] != 0 {
 			return b, nil, fmt.Errorf("invalid timed RSTP port %04x", p.id)
@@ -160,7 +173,7 @@ func parseLive(b liveBridge, tick uint64, raw []byte) (liveBridge, []rapidAction
 		for j < n && next.ports[j].id != tx[i].port {
 			j++
 		}
-		if j == n || next.gates[j].phase == disabled || !liveProfile(raw[2:38]) {
+		if j == n || next.gates[j].phase == disabled || !validTX(j, raw[2:38]) {
 			return b, nil, errors.New("invalid timed RSTP transmission")
 		}
 		j++

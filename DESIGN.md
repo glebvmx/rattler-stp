@@ -377,6 +377,48 @@ appends Hello and earliest deadline as u64, then each triple and a flush
 byte. Zero denotes an unarmed clock. This interface expects snapshots
 returned by the same profile. It does not authenticate caller state.
 
+## Port migration
+
+[`migration::step`](migration/src/lib.rt) wraps the timed profile. Each
+port starts in rapid mode and uses a port number with a nonzero low byte.
+The caller can configure a host-facing edge with optional BPDU Guard.
+Feed the earliest deadline to Advance before same-tick network input.
+The timed depth and refresh constraints still apply.
+
+* An exact 35-byte version 0 Configuration BPDU starts or refreshes a
+  768-tick hold on its own ingress. Only fixed timers and TC/TCA flag
+  positions are accepted. Translate the vector to Designated information
+  without Proposal or Agreement. Keep TC and ignore TCA. On downgrade
+  discard the old forwarding permission. Each eligible classic port has
+  two 3840-tick waits. Only classic Designated ports transmit Configuration
+  frames. A legacy Root port sends no rapid heartbeat.
+* While the hold lasts, rapid input cannot replace classic information.
+  On expiry the mode remains classic until rapid reception. An
+  Agreement arriving during a profile change cannot grant a fast open. Explicit
+  Mcheck on an enabled non-edge port starts a fresh rapid probe by locally
+  disabling and enabling the port. This increments its generation twice,
+  drops the candidate and returns the new probe. Other advertisements
+  can wait until the next Hello. The caller must discard queued input for
+  the prior generation.
+* An operational edge assumes an attached host and opens immediately.
+  Its synthetic lifetime is renewed on each step. A supported BPDU
+  removes unguarded edge status. On a guarded edge a recognized header
+  (Configuration, TCN or rapid) instead disables the port before election.
+  Only ResetGuard re-enables it. The attachment must still be safe for
+  edge forwarding when reset. A down/up event cannot clear a guard trip.
+* The model needs continuing peer observations on non-edge ports. A
+  silent classic downstream port cannot keep a Designated gate open.
+  The mixed topology test places the classic peer upstream. This profile
+  does not implement classic TCN/TCA exchange, arbitrary legacy timers,
+  shared media or a full standard migration state machine.
+
+Driver kind 11 inserts one byte of flags (classic, edge, guard, tripped
+in bits 0 through 3) and a u64 hold deadline per port before the kind 10
+event. The same records follow the response. Mcheck and ResetGuard have
+inner tags 6 and 7. Stored candidate bytes use the rapid representation.
+Classic TX uses a 35-byte payload followed by one padding byte in the
+36-byte driver slot. The adapter removes the padding before transmission.
+
 ## Simulator boundary
 
 The Go caller keeps a [driver](driver/src/main.rt) process open for a run. It
