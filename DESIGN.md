@@ -389,7 +389,8 @@ The timed depth and refresh constraints still apply.
   768-tick hold on its own ingress. Only fixed timers and TC/TCA flag
   positions are accepted. Translate the vector to Designated information
   without Proposal or Agreement. Keep TC and ignore TCA. On downgrade
-  discard the old forwarding permission. Each eligible classic port has
+  discard the old forwarding permission and signal any loss of forwarding
+  through the timed TC path. Each eligible classic port has
   two 3840-tick waits. Only classic Designated ports transmit Configuration
   frames. A legacy Root port sends no rapid heartbeat.
 * While the hold lasts, rapid input cannot replace classic information.

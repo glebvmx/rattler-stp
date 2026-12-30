@@ -32,6 +32,9 @@ pub enum Event<'a> {
     Start(u64),
     Advance(u64),
     Receive(u64, u16, u64, &'a [u8]),
+    // Receive across a port profile boundary. Keep the actual old gate
+    // for change detection but discard any old permission or proposal.
+    Reclassify(u64, u16, u64, &'a [u8]),
     Disable(u64, u16),
     Enable(u64, u16),
 }
@@ -81,7 +84,7 @@ pub fn due(s: &State) -> u64 {
     t
 }
 
-fn profile(b: Bpdu) -> bool {
+pub fn profile(b: Bpdu) -> bool {
     if b.age >= 5120 || b.max_age != 5120 || b.hello != 512 || b.delay != 3840 ||
         b.port % 4096 == 0 { return false; }
     match b.flags & 254 {
@@ -124,22 +127,27 @@ struct Input {
     epoch: u64,
     enable: bool,
     wire: Option<Bpdu>,
+    reclassify: bool,
 }
 
 fn input(event: Event<'_>) -> Option<Input> {
+    let reclassify = match event {
+        Event::Reclassify(_, _, _, _) => true,
+        _ => false,
+    };
     let (now, start, advance, target, epoch, enable, wire) = match event {
         Event::Start(t) => (t, true, false, 0, 0, false, None),
         Event::Advance(t) => (t, false, true, 0, 0, false, None),
         Event::Enable(t, p) => (t, false, false, p, 0, true, None),
         Event::Disable(t, p) => (t, false, false, p, 0, false, None),
-        Event::Receive(t, p, generation, bytes) => {
+        Event::Receive(t, p, generation, bytes) | Event::Reclassify(t, p, generation, bytes) => {
             let b = rstbpdu::decode(bytes)?;
             if !profile(b) { return None; }
             (t, false, false, p, generation, false, Some(b))
         }
     };
     if !advance && !start && target == 0 { return None; }
-    Some(Input { now, start, advance, target, epoch, enable, wire })
+    Some(Input { now, start, advance, target, epoch, enable, wire, reclassify })
 }
 
 // The last designated advertisement replaces even a superior old vector.
@@ -173,8 +181,12 @@ fn collect(s: &State, e: Input, old: Vector) -> Result<(Vec<Port>, Vec<Clock>), 
             found = true;
             if let Some(b) = e.wire {
                 if g.phase == 0 || e.epoch != c.epoch { return Err(Fault::Invalid); }
+                if e.reclassify {
+                    p.best = None;
+                    c.expires = 0;
+                }
                 let ack = b.flags & 254 == 120;
-                if !ack || (echo(b, s.bridge, old, p.id) &&
+                if !ack || (!e.reclassify && echo(b, s.bridge, old, p.id) &&
                     rapid::role(old.local, local(s.bridge, old, p.id, 0, 14), p.best) == 2) {
                     let Some(end) = expiry(e.now, b.age) else { return Err(Fault::Overflow); };
                     if !fresh(e.now, end, c.epoch, e.epoch) { return Err(Fault::Invalid); }
@@ -274,13 +286,14 @@ fn apply(s: &State, e: Input) -> Result<(State, Output), Fault>
         let mut matched = false;
         if let Some(b) = e.wire {
             if p.id == e.target {
-                matched = echo(b, s.bridge, v, p.id);
+                matched = !e.reclassify && echo(b, s.bridge, v, p.id);
                 if b.flags & 1 != 0 && (b.flags & 254 != 120 || matched) && (r == 1 || r == 2) {
                     incoming = p.id;
                 }
             }
         }
-        let Some(g) = drive(prior, r, on, observed[i].expires, reset, sync, matched, now)
+        let restart = reset || (e.reclassify && p.id == e.target);
+        let Some(g) = drive(prior, r, on, observed[i].expires, restart, sync, matched, now)
             else { return Err(Fault::Overflow); };
         if gate::forward(g) != gate::forward(prior) { detected = true; }
         gates.push(g);

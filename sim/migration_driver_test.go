@@ -68,6 +68,45 @@ func TestMixedDriver(t *testing.T) {
 			t.Fatalf("rapid handshake %+v %+v", up, tx)
 		}
 	})
+	t.Run("downgradeTC", func(t *testing.T) {
+		g := newTopology(3)
+		g.connect(0, 1, 1, 1)
+		g.connect(1, 2, 1, 1)
+		s, err := bootLive(d, fixture{"chain", g}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.checkpoint(d, 12416); err != nil {
+			t.Fatal(err)
+		}
+		before := mixedBridge{liveBridge: s.nodes[1], modes: make([]portMode, 2)}
+		for i, c := range before.clocks {
+			if c.tcUntil != 0 || !before.gates[i].forward {
+				t.Fatal("expected quiet forwarding tree", before)
+			}
+		}
+		f := mixedConfig(g.initial[0])
+		next, _ := step(t, before, event{receive, s.now, p, f[:]}, 0)
+		if next.root != before.root || next.cost != before.cost || next.parent != p || next.gates[0].phase != listening ||
+			!next.gates[1].forward || !next.clocks[0].flush || !next.clocks[1].flush || next.clocks[1].tcUntil != s.now+1024 {
+			t.Fatal("lost TC on unchanged vector downgrade", next)
+		}
+		_, tx := step(t, next, event{kind: advance, now: next.helloAt}, 0)
+		if len(tx) != 1 || tx[0].port != 0x8002 || tx[0].data[4] != 61 {
+			t.Fatal("missing downstream TC", tx)
+		}
+	})
+	t.Run("badEcho", func(t *testing.T) {
+		f := offer
+		f[4] = 120
+		be.PutUint16(f[31:], 511)
+		b, _ := step(t, initial(portMode{edge: true}), event{}, 0)
+		reject(t, b, event{receive, 1, p, f[:]}, 0, invalid)
+		reject(t, classic, event{receive, 2, p, f[:]}, 0, invalid)
+		b, _ = step(t, classic, event{kind: advance, now: 512}, 0)
+		b, _ = step(t, b, event{kind: advance, now: 769}, 0)
+		reject(t, b, event{receive, 770, p, f[:]}, 0, invalid)
+	})
 	t.Run("mcheck", func(t *testing.T) {
 		b, tx := step(t, classic, event{mcheck, 2, p, nil}, 0)
 		if b.modes[0] != (portMode{}) || b.gates[0].phase != blocking || b.root != b.id || b.ports[0].present || b.clocks[0].epoch != 2 || len(tx) != 1 || tx[0].data[4]&254 != 14 {

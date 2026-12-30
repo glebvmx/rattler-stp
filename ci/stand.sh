@@ -94,7 +94,7 @@ grep -qx "rstp-timed random cases=1000 first_seed=1 events=829494 replay=ok" "$o
 for t in MixedWire MixedChain MixedDriver MixedNetworks LinuxBridge; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done
-for t in hold mcheck edge unsolicited guard invalid; do
+for t in hold downgradeTC badEcho mcheck edge unsolicited guard invalid; do
     grep -q -- "--- PASS: TestMixedDriver/$t " "$out/tests.log"
 done
 grep -qx "migration random cases=1000 first_seed=1 events=99000 replay=ok" "$out/tests.log"

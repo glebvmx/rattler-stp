@@ -10,8 +10,10 @@ conformance or general convergence.
 
 The stand uses control A. It checks the contracts, theorem and typing files
 of thirteen libraries and the theorem and verdict of the program against
-[41 digests](ci/proofs.sha256). The first 36 library digests match the
+[41 digests](ci/proofs.sha256). The first 33 library digests match the
 [timed RSTP release](https://github.com/glebvmx/rattler-stp/blob/v0.8.0/ci/proofs.sha256).
+The timed core now accepts an explicit profile change on receive so that
+loss of forwarding is observed before sending TC. Its digests changed.
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 

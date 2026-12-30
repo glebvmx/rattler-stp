@@ -122,13 +122,14 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
     let mut clocks = Vec::new();
     let mut trip = false;
     let mut ignore = false;
+    let mut reclassify = false;
     let mut found = false;
     for i in 0..n {
         if i >= s.live.ports.len() || i >= s.modes.len() || i >= s.live.clocks.len() ||
             i >= s.live.gates.len() { return Err(Fault::Invalid); }
         let p = s.live.ports[i];
         let mut m = s.modes[i];
-        let mut g = s.live.gates[i];
+        let g = s.live.gates[i];
         let c = s.live.clocks[i];
         if p.id % 256 == 0 || (m.guard && !m.edge) || (m.edge && (m.classic || p.best.is_some())) ||
             (m.tripped && (!m.guard || g.phase != 0)) || (!s.live.started && (m.tripped || m.classic)) ||
@@ -148,6 +149,10 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
             let old = m.classic;
             m.classic = legacy(old, now, m.until, classic.is_some(), rapid.is_some(), probe);
             ignore = m.classic && rapid.is_some();
+            if ignore {
+                let Some(b) = rapid else { return Err(Fault::Invalid); };
+                if !rstime::profile(b) { return Err(Fault::Invalid); }
+            }
             if !m.classic { m.until = 0; }
             else if classic.is_some() {
                 let Some(end) = timers::deadline(now, 768) else { return Err(Fault::Overflow); };
@@ -157,13 +162,9 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
                 m.classic = false;
                 m.until = 0;
             } else if rx && (m.edge || old != m.classic) {
-                // Never inherit a forwarding permission across a change of profile.
-                // An edge or classic port has no outstanding rapid proposal.
-                if let Some(b) = rapid {
-                    if b.flags & 254 == 120 { ignore = true; }
-                }
+                // Let the timed core observe the real forwarding transition.
+                reclassify = true;
                 m.edge = false;
-                g = Gate { phase: 1, since: 0, due: 0 };
             }
         }
         modes.push(m);
@@ -186,7 +187,11 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
             else if let Some(mut b) = classic {
                 b.flags = 12 | (b.flags & 1);
                 let frame = rstbpdu::encode(b);
-                rstime::step(inner, rstime::Event::Receive(t, id, generation, &frame))
+                if reclassify {
+                    rstime::step(inner, rstime::Event::Reclassify(t, id, generation, &frame))
+                } else { rstime::step(inner, rstime::Event::Receive(t, id, generation, &frame)) }
+            } else if reclassify {
+                rstime::step(inner, rstime::Event::Reclassify(t, id, generation, data))
             } else { rstime::step(inner, rstime::Event::Receive(t, id, generation, data)) }
         }
     };
