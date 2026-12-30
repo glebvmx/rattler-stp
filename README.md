@@ -115,7 +115,7 @@ there must be one forwarding tree again.
 
 Try `drop`, `duplicate`, `delay`, `reorder`, `restart` or `partition`
 to isolate one effect. The last command runs all seven cases and
-1,000 seeded plans. A failed check saves the plan and attempts to
+1,000 seeded plans. A confirmed checkpoint failure saves the plan and attempts to
 remove irrelevant faults. Replay the printed JSON path with `-replay`.
 See [fault timing and trace format](DESIGN.md#fault-injection).
 

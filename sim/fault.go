@@ -204,30 +204,31 @@ func (s *faultNetwork) checkpoint() error {
 }
 
 type faultResult struct {
-	steps  int
-	digest string
+	steps   int
+	digest  string
+	failure string // first failed checkpoint in a completed run
 }
 
-func executeFaults(d *driver, p faultPlan, f fixture, ops []fault) (faultResult, error) {
+func (d *driver) executeFaults(p faultPlan) (faultResult, error) {
+	f, ops, err := compileFaults(p)
+	if err != nil {
+		return faultResult{}, err
+	}
 	s := faultNetwork{
 		timedNetwork: timedNetwork{nodes: make([]timedBridge, len(f.g.initial)), queues: make([][]arrival, len(f.g.to))},
 		d:            d, f: f, log: sha256.New(),
 		down: make([]bool, len(f.g.to)/2),
 		held: make([]arrival, len(f.g.to)),
 	}
-	result := func(err error) (faultResult, error) {
-		s.log.Write([]byte(s.key()))
-		return faultResult{s.steps, fmt.Sprintf("%x", s.log.Sum(nil))}, err
-	}
 	for i, b := range f.g.initial {
 		s.nodes[i] = newChange(b)
 		if err := s.step(i, event{kind: start}); err != nil {
-			return result(err)
+			return faultResult{}, err
 		}
 	}
 	// A failed observation does not change the simulation. Keep executing
 	// so a later impossible intervention invalidates the entire candidate.
-	var firstFailure error
+	var firstFailure string
 	for _, limit := range append(slices.Clip(p.Checks), p.Until) {
 		for {
 			at := limit
@@ -239,12 +240,12 @@ func executeFaults(d *driver, p faultPlan, f fixture, ops []fault) (faultResult,
 			// Drain timers first, then apply interventions before deliveries.
 			if pending && (len(opts) == 0 || opts[0].at == at && opts[0].kind == receive) {
 				if err := s.inject(ops[0]); err != nil {
-					return result(err)
+					return faultResult{}, err
 				}
 				ops = ops[1:]
 			} else if len(opts) > 0 {
 				if err := s.fireNext(opts[0]); err != nil {
-					return result(err)
+					return faultResult{}, err
 				}
 			} else {
 				break
@@ -254,29 +255,32 @@ func executeFaults(d *driver, p faultPlan, f fixture, ops []fault) (faultResult,
 		if limit == p.Until {
 			for ch, old := range s.held {
 				if old.at != 0 {
-					return result(fmt.Errorf("%w: missing second frame on channel %d", badPlan, ch))
+					return faultResult{}, fmt.Errorf("%w: missing second frame on channel %d", badPlan, ch)
 				}
 			}
 		}
-		if err := s.checkpoint(); err != nil && firstFailure == nil {
-			firstFailure = fmt.Errorf("checkpoint %d: %w", limit, err)
+		if err := s.checkpoint(); err != nil && firstFailure == "" {
+			firstFailure = fmt.Sprintf("checkpoint %d: %v", limit, err)
 		}
 	}
-	return result(firstFailure)
+	s.log.Write([]byte(s.key()))
+	return faultResult{s.steps, fmt.Sprintf("%x", s.log.Sum(nil)), firstFailure}, nil
 }
 
-func replayFaults(d *driver, p faultPlan) (faultResult, error) {
-	f, ops, err := compileFaults(p)
+// A non-nil error means the run could not validate the entire plan.
+type faultTrial func(faultPlan) (faultResult, error)
+
+func (trial faultTrial) replay(p faultPlan) (faultResult, error) {
+	a, err := trial(p)
 	if err != nil {
 		return faultResult{}, err
 	}
-	a, err := executeFaults(d, p, f, ops)
-	if errors.Is(err, badPlan) {
-		return a, err
+	b, err := trial(p)
+	if err != nil {
+		return faultResult{}, fmt.Errorf("second run: %w", err)
 	}
-	b, other := executeFaults(d, p, f, ops)
-	if a != b || fmt.Sprint(err) != fmt.Sprint(other) {
-		return a, fmt.Errorf("fault replay diverged: %v (%v) vs %v (%v)", a, err, b, other)
+	if a != b {
+		return faultResult{}, fmt.Errorf("fault replay diverged: %v vs %v", a, b)
 	}
-	return a, err
+	return a, nil
 }

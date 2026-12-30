@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -11,6 +13,44 @@ import (
 	"strings"
 	"testing"
 )
+
+type faultSink struct{ io.Writer }
+
+func (faultSink) Close() error { return nil }
+
+func TestFaultInterrupted(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	p := faultPlan{Version: 1, Case: "pair", Until: 20000, Faults: []fault{{2, "drop", 0, 0}}}
+	path := filepath.Join(dir, "input.json")
+	if err := writeFaultPlan(path, p); err != nil {
+		t.Fatal(err)
+	}
+	// A repeatable status 1 from the driver on Start hides the bad tail.
+	reject := bytes.Repeat([]byte{0, 0, 0, 1, 1}, 32)
+	d := &driver{in: faultSink{io.Discard}, out: io.NopCloser(bytes.NewReader(reject))}
+	if err := runFaults(d, "", path, "", 0, 0); !errors.Is(err, invalid) {
+		t.Fatal(err)
+	}
+	// A failed checkpoint from the first pass must not escape if replay
+	// rejects the plan, loses its driver, or gives a different result.
+	for _, problem := range []error{badPlan, io.ErrUnexpectedEOF, nil} {
+		calls := 0
+		trial := faultTrial(func(faultPlan) (faultResult, error) {
+			calls++
+			if calls == 1 {
+				return faultResult{steps: 17, digest: "first", failure: "checkpoint 1"}, nil
+			}
+			return faultResult{}, problem
+		})
+		if _, err := trial.check(p); calls != 2 || err == nil || problem != nil && !errors.Is(err, problem) {
+			t.Fatalf("second pass %v: calls=%d err=%v", problem, calls, err)
+		}
+	}
+	if paths, err := filepath.Glob(filepath.Join(dir, "rattler-stp-failure-*")); err != nil || len(paths) != 0 {
+		t.Fatal("saved incomplete plan", paths, err)
+	}
+}
 
 func TestFaultBounds(t *testing.T) {
 	p := faultPlan{Version: 1, Case: "pair", Until: 1000}
@@ -154,14 +194,14 @@ func TestFaultDriver(t *testing.T) {
 			if err != nil || !slices.Equal(q.Faults, want) {
 				t.Fatal(q, err)
 			}
-			_, err = replayFaults(d, q)
-			if err == nil || !strings.Contains(err.Error(), "checkpoint 30001:") {
-				t.Fatal("failed to reproduce checkpoint", err)
+			got, err := faultTrial(d.executeFaults).replay(q)
+			if err != nil || !strings.Contains(got.failure, "checkpoint 30001:") {
+				t.Fatal("failed to reproduce checkpoint", got, err)
 			}
 		}
 		p.Faults = nil
-		if _, err := replayFaults(d, p); err != nil {
-			t.Fatal("baseline failed", err)
+		if got, err := faultTrial(d.executeFaults).replay(p); err != nil || got.failure != "" {
+			t.Fatal("baseline failed", got, err)
 		}
 	})
 	t.Run("campaign", func(t *testing.T) {

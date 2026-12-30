@@ -12,7 +12,7 @@ import (
 
 // Persist the original before doing any more driver work. Only a confirmed
 // failure with exactly the same diagnostic counts during shrinking.
-func saveFailure(d *driver, p faultPlan, failure error) error {
+func (trial faultTrial) saveFailure(p faultPlan, failure error) error {
 	dir, err := os.MkdirTemp("", "rattler-stp-failure-")
 	if err != nil {
 		return fmt.Errorf("%w (cannot create witness directory: %v)", failure, err)
@@ -22,15 +22,22 @@ func saveFailure(d *driver, p faultPlan, failure error) error {
 		return fmt.Errorf("%w (cannot save witness: %v)", failure, err)
 	}
 	fmt.Fprintf(os.Stderr, "replay with -mode faults -replay %s\n", full)
+	var interrupted error
 	matches := func(q faultPlan) bool {
-		_, err := replayFaults(d, q)
-		return err != nil && !errors.Is(err, badPlan) && err.Error() == failure.Error()
-	}
-	if !matches(p) {
-		return fmt.Errorf("%w (not reproduced for minimization)", failure)
+		if interrupted != nil {
+			return false
+		}
+		result, err := trial.replay(q)
+		if err != nil && !errors.Is(err, badPlan) {
+			interrupted = err
+		}
+		return err == nil && result.failure == failure.Error()
 	}
 	small := minimizeFaults(p, matches)
 	if !matches(small) {
+		if interrupted != nil {
+			return fmt.Errorf("%w (reduction interrupted: %v)", failure, interrupted)
+		}
 		return fmt.Errorf("%w (reduced failure not reproducible)", failure)
 	}
 	path := filepath.Join(dir, "minimal.json")
@@ -38,6 +45,17 @@ func saveFailure(d *driver, p faultPlan, failure error) error {
 		return fmt.Errorf("%w (cannot save reduced trace: %v)", failure, err)
 	}
 	return fmt.Errorf("%w (reduced %d to %d faults, replay with -mode faults -replay %s)", failure, len(p.Faults), len(small.Faults), path)
+}
+
+func (trial faultTrial) check(p faultPlan) (faultResult, error) {
+	result, err := trial.replay(p)
+	if err != nil {
+		return faultResult{}, err
+	}
+	if result.failure != "" {
+		return result, trial.saveFailure(p, errors.New(result.failure))
+	}
+	return result, nil
 }
 
 func runFaults(d *driver, name, replay, save string, count int, seed uint64) error {
@@ -52,11 +70,8 @@ func runFaults(d *driver, name, replay, save string, count int, seed uint64) err
 		return errors.New("invalid random seed range")
 	}
 	runOne := func(label string, p faultPlan) (int, error) {
-		result, err := replayFaults(d, p)
+		result, err := faultTrial(d.executeFaults).check(p)
 		if err != nil {
-			if !errors.Is(err, badPlan) {
-				err = saveFailure(d, p, err)
-			}
 			return 0, fmt.Errorf("%s: %w", label, err)
 		}
 		if save != "" {

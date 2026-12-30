@@ -399,8 +399,11 @@ queues. The simulator compares step counts, digests and diagnostics.
 Replay uses the JSON plan, so retaining the seed is optional. Use
 the same simulator version and driver.
 
-On a failed check, the simulator writes `full.json` under a fresh temporary
-directory and prints the path. For a reproducible failure it tries deleting
+Only two completed runs with identical results establish a reproducible
+checkpoint failure. Invalid input, a driver error or replay divergence
+stops the run without writing a counterexample. For a confirmed failure
+the simulator writes `full.json` under a fresh temporary directory,
+prints the path and tries deleting
 contiguous groups of faults and finally individual faults, keeping the
 graph, checks and times fixed. Only the same diagnostic counts. Invalid
 candidates are discarded. The resulting `minimal.json` is one-deletion
