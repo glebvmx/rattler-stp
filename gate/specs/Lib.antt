@@ -1,0 +1,37 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, ◌||◌
+from std.Option use Option, some, none
+from Rattle.gate.types use Gate
+from Rattle.timers.specs use deadline
+
+abbrev pub forward : Gate → Bool
+forward g = eqb g.phase 4
+
+abbrev pub learn : Gate → Bool
+learn g = eqb g.phase 3 || forward g
+
+abbrev pub stopped : ℕ → Gate
+stopped phase = record { phase = phase; since = 0; due = 0; }
+
+abbrev pub running : ℕ → ℕ → ℕ → Gate
+running phase since delay = record { phase = phase; since = since; due = since + delay; }
+
+abbrev pub wait : ℕ → ℕ → ℕ → Option Gate
+wait phase since delay = elim (deadline since delay) [
+    none ↦ none
+  | some end ↦ some (record { phase = phase; since = since; due = end; })
+]
+
+abbrev pub advance : Gate → Bool → Bool → ℕ → ℕ → Option Gate
+advance old enabled eligible now delay =
+  cond enabled
+    (cond eligible
+      (cond (eqb old.phase 2 || eqb old.phase 3)
+        (cond (ltb now (old.since + delay))
+          (wait old.phase old.since delay)
+          (cond (eqb old.phase 2) (wait 3 now delay) (some (stopped 4))))
+        (cond (forward old) (some (stopped 4)) (wait 2 now delay)))
+      (some (stopped 1)))
+    (some (stopped 0))

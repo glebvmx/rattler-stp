@@ -1,4 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
+pub from Rattle.gate.specs use learn, forward
+from Rattle.gate.types use Gate
 from RattleGenerated.Prelude use
     Bool, Err, Ok, Some, Option, List, None, Result, [], cond, eqb, leb, ltb, not, ℕ, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌
 from Rattle.bpdu.types use Bpdu
@@ -27,7 +29,6 @@ project tick acc (p ∷ ps) = project tick (acc ++ [ current tick p ]) ps
 abbrev pub winner : ℕ → ℕ → List Port → Result Vector Fault
 winner tick bridge ps = scan bridge [] (project tick [] ps)
 
-
 abbrev pub supersedes : ℕ → Bpdu → Bpdu → Bool
 supersedes bridge b old =
   cond (eqb b.root old.root)
@@ -47,3 +48,10 @@ refresh tick p b limit = elim (expiry tick b.age limit) [
 
 abbrev pub next : ℕ → List Port → Option ℕ
 next hello ps = let first = due hello ps in cond (eqb first 0) None (Some first)
+
+abbrev pub combined : ℕ → List Gate → ℕ
+combined first [] = first
+combined first (g ∷ gs) = combined (earlier first g.due) gs
+
+abbrev pub wakeup : ℕ → List Port → List Gate → Option ℕ
+wakeup hello ps gs = let tick = combined (due hello ps) gs in cond (eqb tick 0) None (Some tick)

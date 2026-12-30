@@ -28,11 +28,11 @@ build() {
         build --override_module="rattle=$tools/rattle" --repository_cache="$work/repository-cache" \
         --repository_disable_download --jobs=1 --color=no --curses=no --show_progress_rate_limit=30 "$@" 9>&-
 }
-build //codec:bpdu //election:election //:stp //timers:timers //timed:timed //driver:driver
+build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //driver:driver
 cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
 (
     cd bazel-bin
-    for crate in codec/bpdu election/election stp timers/timers timed/timed; do
+    for crate in codec/bpdu election/election stp timers/timers gate/gate timed/timed; do
         for ext in contracts theorem typing; do
             test -s "$crate.$ext"
             sha256sum "$crate.$ext"
@@ -46,7 +46,7 @@ cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
     sha256sum driver/driver.theorem driver/driver.verdict
 ) > "$out/proofs.sha256"
 cmp ci/proofs.sha256 "$out/proofs.sha256"
-for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale; do
+for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate; do
     log="$out/$name.log"
     if build "//tests/$name:$name" >"$log" 2>&1; then
         echo "False postcondition accepted in $name" >&2

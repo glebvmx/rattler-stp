@@ -1,0 +1,81 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true
+from std.Option use some, none
+from std.Path use ◌≡◌
+from Rattle.gate.types use Gate
+from Rattle.gate.specs use advance, forward, learn, stopped, running, wait
+
+pub disabled : (old : Gate) (eligible : Bool) (now delay : ℕ) →
+    advance old false eligible now delay ≡ some (stopped 0)
+disabled old eligible now delay = grind_qf
+
+pub blocked : (old : Gate) (now delay : ℕ) →
+    advance old true false now delay ≡ some (stopped 1)
+blocked old now delay = grind_qf
+
+pub learning-permitted : (old next : Gate) (enabled eligible : Bool) (now delay : ℕ) →
+    advance old enabled eligible now delay ≡ some next → learn next ≡ true →
+    (enabled ≡ true) × (eligible ≡ true)
+learning-permitted old next enabled eligible now delay step learning = (grind_qf, grind_qf)
+
+pub forwarding-permitted : (g : Gate) → forward g ≡ true → learn g ≡ true
+forwarding-permitted g forwarding = grind_qf
+
+-- Starting to forward needs a completed Learning interval. Continuing to
+-- forward is covered by learning-permitted and forwarding-permitted above.
+pub enter-forwarding : (old next : Gate) (enabled eligible : Bool) (now delay : ℕ) →
+    advance old enabled eligible now delay ≡ some next →
+    forward old ≡ false → forward next ≡ true →
+    (old.phase ≡ 3) × (old.since + delay ≤ now)
+enter-forwarding old next enabled eligible now delay step before after = (grind_qf, grind_qf)
+
+-- The second wait starts at the current tick even if a profile change
+-- shortened the first wait by more than the entire new Forward Delay.
+pub enter-learning : (old next : Gate) (enabled eligible : Bool) (now delay : ℕ) →
+    advance old enabled eligible now delay ≡ some next →
+    learn old ≡ false → learn next ≡ true →
+    (old.phase ≡ 2) × (old.since + delay ≤ now) × (next ≡ running 3 now delay)
+enter-learning old next enabled eligible now delay step before after =
+    (grind_qf, grind_qf, grind_qf)
+
+pub start-listening : (old : Gate) (now delay : ℕ) →
+    old.phase < 2 → advance old true true now delay ≡ wait 2 now delay
+start-listening old now delay idle = grind_qf
+
+pub rescheduled : (old : Gate) (now delay : ℕ) →
+    2 ≤ old.phase → old.phase ≤ 3 → now < old.since + delay →
+    advance old true true now delay ≡ wait old.phase old.since delay
+rescheduled old now delay lower upper early = grind_qf
+
+pub wait-fits : (phase since delay : ℕ) → since + delay ≤ 18446744073709551615 →
+    wait phase since delay ≡ some (running phase since delay)
+wait-fits phase since delay fits = grind_qf
+
+pub wait-overflow : (phase since delay : ℕ) → 18446744073709551615 < since + delay →
+    wait phase since delay ≡ none
+wait-overflow phase since delay too-late = grind_qf
+
+-- An inductive lower bound across arbitrarily many successful transitions.
+-- The interval begins with a disabled or blocking port. Its floor is a
+-- common lower bound on the active delays, including any profile changes.
+abbrev pub elapsed : ℕ → ℕ → ℕ → Gate → Bool
+elapsed start floor tick g =
+  cond (eqb g.phase 2) (leb start g.since)
+    (cond (eqb g.phase 3) (leb (start + floor) g.since)
+      (cond (forward g) (leb (start + floor + floor) tick) true))
+
+pub elapsed-initial : (start floor : ℕ) (g : Gate) →
+    g.phase < 2 → elapsed start floor start g ≡ true
+elapsed-initial start floor g idle = grind_qf
+
+pub elapsed-step : (start floor before now delay : ℕ) (old next : Gate) (enabled eligible : Bool) →
+    start ≤ before → before ≤ now → floor ≤ delay → elapsed start floor before old ≡ true →
+    advance old enabled eligible now delay ≡ some next → elapsed start floor now next ≡ true
+elapsed-step start floor before now delay old next enabled eligible began ordered bound prior step =
+  grind_qf
+
+pub both-waits : (start floor now : ℕ) (g : Gate) →
+    elapsed start floor now g ≡ true → forward g ≡ true → start + floor + floor ≤ now
+both-waits start floor now g prior forwarding = grind_qf

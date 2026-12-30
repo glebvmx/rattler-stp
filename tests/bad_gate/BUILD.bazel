@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bad_gate",
+    tags = ["manual"],
+    deps = ["//gate:gate"],
+)

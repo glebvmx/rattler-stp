@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+from Rattle.gate.types use Gate
 from Prim.Native.Nat use ℕ
 from native.Bool use eqb, ltb
 from std.Bool use Bool, true, ◌&&◌, ◌||◌
@@ -6,7 +7,7 @@ from std.List use List, [], ◌∷◌
 from std.Path use ◌∙◌, ◌≡◌
 from Rattle.bpdu.types use Bpdu
 from Rattle.timed.types use Port
-from Rattle.timed.specs use earlier, due, refresh, supersedes
+from Rattle.timed.specs use earlier, due, refresh, supersedes, combined
 from Rattle.timers.specs use expiry
 from RattleGenerated.Prelude use Ok, Some
 
@@ -41,3 +42,13 @@ pub replace : (tick end limit : ℕ) (p : Port) (b : Bpdu) →
       id = p.id; cost = p.cost; best = Some b; expires = end; hold = p.hold; pending = p.pending;
     })
 replace tick end limit p b scheduled = grind_qf
+
+abbrev gates-free : ℕ → List Gate → Bool
+gates-free tick [] = true
+gates-free tick (g ∷ gs) = free tick g.due && gates-free tick gs
+
+pub earliest-with-gates : (tick base : ℕ) (gs : List Gate) →
+    free tick (combined base gs) ≡ (free tick base && gates-free tick gs)
+earliest-with-gates tick base [] = grind_qf
+earliest-with-gates tick base (g ∷ gs) =
+  earliest-with-gates tick (earlier base g.due) gs ∙ grind_qf (first tick base g.due)

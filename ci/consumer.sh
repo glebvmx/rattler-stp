@@ -15,7 +15,7 @@ exec 9>"$work/verify.lock"
 flock -n 9
 check_inputs
 snapshot=$(mktemp -d "$work/consumer-$digest.XXXXXXXX")
-archive="$snapshot/rattler-stp-0.2.0.tar.gz"
+archive="$snapshot/rattler-stp-0.3.0.tar.gz"
 cp -- "$original" "$archive"
 chmod 400 "$archive"
 test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
@@ -33,17 +33,17 @@ cd "$client"
 cat >MODULE.bazel <<END
 module(name = "bridge_client")
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattler_stp", version = "0.2.0")
+bazel_dep(name = "rattler_stp", version = "0.3.0")
 archive_override(
     module_name = "rattler_stp",
     urls = ["file://$archive"],
     integrity = "sha256-$integrity",
-    strip_prefix = "rattler-stp-0.2.0",
+    strip_prefix = "rattler-stp-0.3.0",
 )
 END
 cat >BUILD.bazel <<'END'
 load("@rattle//bazel:rules.bzl", "rattle_binary")
-rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattler_stp//timed:timed", "@rattler_stp//timers:timers", "@rattle//library/std"])
+rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattler_stp//timed:timed", "@rattler_stp//timers:timers", "@rattler_stp//gate:gate", "@rattle//library/std"])
 END
 cat >src/main.rt <<'END'
 #![total]
@@ -52,6 +52,11 @@ fn main() -> u8
 {
     let Some(tick) = timers::expiry(42, 10, 5120) else { return 3; };
     if tick != 5152 { return 4; }
+    let old = gate::Gate { phase: 3, since: 0, due: 3840 };
+    let Some(wait) = gate::advance(old, true, true, 3839, 3840) else { return 5; };
+    if !gate::learn(wait) || gate::forward(wait) { return 6; }
+    let Some(ready) = gate::advance(wait, true, true, 3840, 3840) else { return 7; };
+    if !gate::forward(ready) { return 8; }
     match timed::winner(tick, 17, &[]) {
         Ok(v) => if v.root == 17 && v.cost == 0 && v.local == 0 { 0 } else { 1 },
         Err(_) => 2,

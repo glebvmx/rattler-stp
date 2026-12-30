@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. One tick short of a full Learning interval, forwarding starts.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    let g = gate::Gate { phase: 3, since: 3840, due: 7680 };
+    match gate::advance(g, true, true, 7679, 3840) {
+        Some(next) => if gate::forward(next) { 1 } else { 0 },
+        None => 0,
+    }
+}

@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
-from Rattle.timed.crate.given use winner-given, due-given
-from Rattle.timed.specs use project, due as earliest
+from Rattle.timed.crate.given use winner-given, due-given, combined-given
+from Rattle.timed.specs use project, due as earliest, combined as schedule
 from RattleGenerated.Prelude use [], ◌≡◌
 
 abbrev pub due {𝓁} : due-given {𝓁, _}
@@ -13,4 +13,9 @@ due = record {
 abbrev pub winner {𝓁} : winner-given {𝓁, _}
 winner = record {
     loop-p = λ s. project s.now s.active s.p-iterator ≡ project s.now [] s.ports.now;
+}
+
+abbrev pub combined {𝓁} : combined-given {𝓁, _}
+combined = record {
+    loop-g = λ s. schedule s.tick s.g-iterator ≡ schedule s.first s.gates.now;
 }

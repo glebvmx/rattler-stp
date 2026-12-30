@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Local port transitions after election, with the active Forward Delay.
+#![total]
+
+use timers::deadline;
+
+/// 0 disabled, 1 blocking, 2 listening, 3 learning, 4 forwarding.
+/// Only the two waiting phases have a running timer.
+#[derive(Clone, Copy)]
+pub struct Gate {
+    pub phase: u8,
+    pub since: u64,
+    pub due: u64,
+}
+
+pub fn forward(g: Gate) -> bool
+    ensures { result ≡ specs.forward g }
+{
+    g.phase == 4
+}
+
+pub fn learn(g: Gate) -> bool
+    ensures { result ≡ specs.learn g }
+{
+    g.phase == 3 || g.phase == 4
+}
+
+fn wait(phase: u8, since: u64, delay: u16) -> Option<Gate>
+    ensures { result ≡ specs.wait phase since delay }
+{
+    let due = deadline(since, delay)?;
+    Some(Gate { phase, since, due })
+}
+
+/// The caller supplies a validated snapshot, monotone tick and positive delay.
+/// Re-evaluate a running timer against the current root's delay, preserving
+/// elapsed time. A shorter delay cannot consume both stages at once.
+pub fn advance(old: Gate, enabled: bool, eligible: bool, now: u64, delay: u16) -> Option<Gate>
+    ensures { result ≡ specs.advance old enabled eligible now delay }
+{
+    if !enabled { return Some(Gate { phase: 0, since: 0, due: 0 }); }
+    if !eligible { return Some(Gate { phase: 1, since: 0, due: 0 }); }
+    if old.phase == 2 || old.phase == 3 {
+        let active = wait(old.phase, old.since, delay)?;
+        if now < active.due { return Some(active); }
+        if old.phase == 2 { return wait(3, now, delay); }
+    } else if old.phase != 4 {
+        return wait(2, now, delay);
+    }
+    Some(Gate { phase: 4, since: 0, due: 0 })
+}
