@@ -74,9 +74,14 @@ for t in deadlines admin backup retime expiry_at_deadline invalid overflow; do
 done
 grep -qx "timed random cases=1000 first_seed=1 events=796897 replay=ok" "$out/tests.log"
 grep -qx "fsm random cases=1000 first_seed=1 events=1433919 replay=ok" "$out/tests.log"
+grep -qx "topology random cases=1000 first_seed=1 events=1739164 replay=ok" "$out/tests.log"
 for name in pair parallel triangle; do
     grep -q "^timed $name horizon=1152 states=.* replay=ok$" "$out/tests.log"
     grep -q "^fsm $name horizon=7808 states=.* endpoints=1 .* replay=ok$" "$out/tests.log"
+    grep -q "^topology $name horizon=18048 states=.* endpoints=1 .* replay=ok$" "$out/tests.log"
+done
+for name in link-cut root-loss tcn-retry; do
+    grep -q "^topology $name horizon=60032 events=.* replay=ok$" "$out/tests.log"
 done
 check_inputs
 (cd bazel-bin && sha256sum --strict -c "$out/proofs.sha256")

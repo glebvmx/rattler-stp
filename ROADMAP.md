@@ -5,20 +5,21 @@ The [timed model](timed/src/lib.rt) in v0.2.0 adds explicit advances,
 Hello, Hold, ageing, BPDU refresh, backup promotion and re-election.
 The [port state machine](DESIGN.md#port-state-machine) in v0.3.0 adds
 Disabled, Blocking, Listening, Learning and Forwarding, gated by the active
-Forward Delay. Local administrative events turn ports off and on. Each
-further milestone needs its own test scenarios and proof statements.
+Forward Delay. Local administrative events turn ports off and on.
+The [topology model](DESIGN.md#topology-changes) in v0.4.0 adds TCN
+retransmission, TC and TCA flags, dynamic MAC ageing, and scripted tests
+for link repair, root loss and a dropped acknowledgement. Each further
+milestone needs its own test scenarios and proof statements.
 
-1. **Topology changes.** Link changes, loss of the root, TCN and acknowledgement,
-   re-election, and forwarding database ageing.
-2. **Fault injection.** Generalize the two fixed silence windows to
+1. **Fault injection.** Generalize the fixed disruption scenarios to
    drops, duplicates, delay, reordering, restarts,
    partitions and repair. Save failing traces and minimize them.
-3. **Convergence proofs.** State fairness and network assumptions, define a
+2. **Convergence proofs.** State fairness and network assumptions, define a
    progress measure, prove stabilization and characterize transient safety.
    Keep bounded searches as regression cases.
-4. **RSTP.** Add explicit protocol versions, roles and proposal/agreement.
+3. **RSTP.** Add explicit protocol versions, roles and proposal/agreement.
    Retain classic STP compatibility tests and document migration constraints.
-5. **HOP NOS.** Design a Go Linux adapter with explicit clock, receive,
+4. **HOP NOS.** Design a Go Linux adapter with explicit clock, receive,
    transmit and port-control boundaries. Start with trace replay and a
    read-only comparison. Test a separate integration in isolation before
    considering authority over forwarding state.

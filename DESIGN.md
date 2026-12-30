@@ -1,4 +1,4 @@
-# STP elections, timers and port states
+# STP elections, timers, port states and topology changes
 
 ## Protocol profile
 
@@ -13,8 +13,9 @@ on one bridge. Each directed channel is reliable and FIFO. All bridges start
 before delivery. The model admits parallel links and asymmetric receive costs.
 The static mode omits ageing. Timed mode adds ageing and two scenarios
 with an explicit gap in one direction of delivery. FSM mode adds port
-controls to this schedule. No mode restarts a bridge during delivery or
-changes the physical graph.
+controls to this schedule. Topology mode can disable both endpoints of a
+link, then restore them. All modes keep the same port inventory. No mode
+restarts a bridge during delivery.
 
 | Field | Representation |
 |---|---|
@@ -102,7 +103,7 @@ latest root, cost and timer values. The root sends age zero. A relay includes
 elapsed time and one transit tick, suppressing any frame reaching Max Age.
 The timed API propagates Forward Delay in the BPDU. The FSM API also uses it
 to control user traffic.
-The model does not process topology change flags or implement TCN.
+Only topology mode processes the topology change flags and TCN.
 
 ## Port state machine
 
@@ -150,6 +151,64 @@ disable/enable pair can cause a fresh transmission within 256 ticks.
 Both operations require a started bridge and a change to the current
 administrative state. BPDUs remain available during Listening and Learning.
 
+## Topology changes
+
+Wrap an unstarted machine with `change::init` from `//change:change`.
+Call `change::step(state, event)` and schedule `change::next_deadline` before
+any external event at or after the returned tick. Use `Receive` for either
+kind of BPDU. `Enable` and `Disable` continue to act on a single local port.
+The caller supplies events for both ends of a physical link. The new
+`Learn(now, ingress, mac)` event models observing an individual source address.
+One step commits the machine, topology timers, flags and dynamic entries
+together. Errors return the input snapshot without actions.
+
+The [change model](change/src/lib.rt) follows the classic
+[notification procedures](https://community.cisco.com/kxiwq67737/attachments/kxiwq67737/6016-discussions-lan-switching-routing/461104/1/802.1D-1998.pdf#page=100)
+in clauses 8.6.14–8.7.7. Change detection is enabled on all ports.
+Initialization clears the indication. The following events trigger detection.
+
+* A designated port receives a Topology Change Notification (TCN).
+* A port leaves Learning or Forwarding for Blocking or Disabled.
+* A port enters Forwarding while the bridge has a designated port.
+* A running bridge becomes root.
+
+At the root a detection starts or restarts a 35-second window, the sum
+of local Max Age and Forward Delay. The root sets TC in configurations
+sent during that window. Its end tick is exclusive. A former root with an
+active window reports the change to its new parent.
+
+A non-root sends a four-byte TCN on the root port and retries every 512
+ticks, the local Bridge Hello Time. Repeated detections during a pending
+retry keep its deadline. A retry uses the current root port after election.
+Only a superseding configuration received on the elected root port can
+replace TC or acknowledge earlier work with TCA. This model reports a
+fresh detection even when the same event acknowledges an older one.
+
+An incoming TCN on a designated port also requests a Configuration BPDU
+with TCA on that port. Hold can delay it. A suppressed relay at Max Age
+retains the acknowledgement for the next actual transmission. Loss of
+the designated role cancels it. Downstream configurations use current TC
+and their own per-port TCA. TCN on a Root or Blocked port has no effect.
+Reception on a disabled or unknown port is invalid.
+
+### Dynamic MAC table
+
+The [FDB](fdb/src/lib.rt) holds up to 255 dynamic entries sorted by MAC.
+An address is a nonzero 48-bit individual address, high octet first.
+The model accepts observations in Learning and Forwarding and ignores
+valid observations in Listening and Blocking. It rejects invalid addresses
+and unknown or disabled ingress. A full table ignores new keys but allows
+refresh and movement of existing keys. Loss of learning permission removes
+the local bindings immediately.
+
+Ordinary ageing takes 300 seconds. During TC the active Forward Delay
+applies. A record expires when its elapsed age reaches the limit. On a
+profile change, remove entries expired under either the old or new limit
+before learning, so a longer interval cannot revive an expired entry.
+The scheduler omits an expiry beyond the u64 clock range and keeps the
+observation tick for future changes. This is a bounded learning model.
+It supplies no data-frame relay, static entries, VLANs or hardware I/O.
+
 ## Selection
 
 Compare unsigned fields from left to right, smallest first.
@@ -188,11 +247,14 @@ payload, without Ethernet or LLC headers.
 | 25 | 2 | Sender port ID |
 | 27, 29, 31, 33 | 2 each | Message Age, Max Age, Hello Time, Forward Delay in 1/256 s |
 
-Encoding emits 35 bytes. Decoding requires at least 35, protocol and type zero,
+Configuration encoding emits 35 bytes. Decoding requires at least 35, protocol and type zero,
 a nonzero port number and Message Age below Max Age. Following §9.3.3, receive
 ignores trailing bytes and version. Reserved flag bits are masked. The port
 number check enforces the local profile. Only valid canonical values satisfy
 the round-trip theorem. Arbitrary accepted byte strings may normalize.
+
+Topology mode also emits TCN as `00 00 00 80`. It accepts at least four
+bytes with protocol zero and type 0x80, ignoring version and any suffix.
 
 ## Simulator boundary
 
@@ -201,7 +263,7 @@ provides the entire state on every request. This permits branching the same
 snapshot in a state search and avoids a foreign-code assumption in Rattler.
 
 Each binary frame has a big-endian u32 prefix. The top two request bits
-select static (00), timed (10) or FSM (11). The combination 01 is invalid.
+select static (00), topology (01), timed (10) or FSM (11).
 Responses carry a plain length. Payload lengths are bounded by
 65535. Static frames retain the v0.1.0 representation.
 A request consists of a bridge ID, u8 port count and one record per port
@@ -230,6 +292,16 @@ and Learning. Events add Disable (4) and Enable (5), each with a port ID and
 empty payload. A successful response contains the same extended state, then
 one pair of boolean bytes (learn, forward) per port, the combined deadline
 and the usual actions. Controls are observations and never feed back as inputs.
+
+Topology mode extends the FSM state with TC (u8), root window end and
+retry tick (u64 each), one pending TCA (u8) per port, an entry count (u8)
+and entries containing MAC (u64), port (u16) and last observation (u64).
+Zero indicates an idle timer. Learn uses kind 6, a nonzero ingress and
+eight payload bytes for the MAC. A successful response places the extended
+state before the usual FSM controls. They are followed by the current
+ageing interval (u64), TCN port (u16), four TCN bytes only if that port
+is nonzero, the combined deadline and the usual actions. The Go queue
+orders configuration sends before the separate TCN.
 
 The [Go scheduler](sim/schedule.go) delivers each queued frame one tick
 after transmission. It resolves simultaneous timer events by bridge index,

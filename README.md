@@ -20,11 +20,12 @@ This research library models classic IEEE 802.1D-1998 in
 and [timed](timed/src/lib.rt) APIs take explicit events. A Go simulator
 drives the verified executable and compares settled networks with an
 independent shortest-path calculation. [AnTT coverage](PROOFS.md) includes
-order, election, checked arithmetic, BPDU encoding, timers and local
-[port state transitions](gate/src/lib.rt).
+order, election, checked arithmetic, BPDU encoding, timers, local
+[port state transitions](gate/src/lib.rt), topology notifications and
+[dynamic MAC ageing](fdb/src/lib.rt).
 
-**Research use only.** Topology change notifications,
-transient loop freedom and general convergence remain open. The project
+**Research use only.** Transient loop freedom and general convergence
+remain open. The project
 does not control a switch.
 
 ## Run the example
@@ -74,6 +75,26 @@ forwarding at tick 7680. Losing eligibility blocks traffic immediately.
 The small-graph search covers tick 7808. Longer runs stop at tick 16000
 and check the tree using the actual forwarding permissions.
 See [Port state machine](DESIGN.md#port-state-machine) for the event API.
+
+## Break and repair a link
+
+```sh
+go run ./sim -mode topology -case link-cut
+go run ./sim -mode topology -case root-loss
+go run ./sim -mode topology -case tcn-retry
+go run ./sim -mode topology -random 1000 -seed 1
+```
+
+`link-cut` disconnects the preferred parallel cable. `root-loss` isolates the
+old root and checks the new root of the remaining component. Both cases
+restore the cable and check the repaired forwarding tree. `tcn-retry`
+drops the first acknowledgement and checks retransmission. The trace uses
+`18560@d0` for disabling the receiver of channel 0 and `37056@u0` for
+enabling it again.
+
+The [topology API](DESIGN.md#topology-changes) also accepts explicit MAC
+observations. During a topology change, dynamic entries age after the
+active Forward Delay. The ordinary lifetime is 300 seconds.
 
 ## Build and check
 

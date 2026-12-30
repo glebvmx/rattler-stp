@@ -9,9 +9,9 @@ conformance or general convergence.
 ## Reference measurements
 
 The stand uses control A. It checks the contracts, theorem and typing files
-of six libraries and the theorem and verdict of the program against
-[20 digests](ci/proofs.sha256). The first twelve library digests match the
-[timed release](https://github.com/glebvmx/rattler-stp/blob/v0.2.0/ci/proofs.sha256).
+of eight libraries and the theorem and verdict of the program against
+[26 digests](ci/proofs.sha256). The first fifteen library digests match the
+[FSM release](https://github.com/glebvmx/rattler-stp/blob/v0.3.0/ci/proofs.sha256).
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -50,6 +50,18 @@ forwarding controls. Longer simulations continue through tick 16000.
 The 1,000 FSM networks for seeds 1–1000 exercised 1,433,919 events before
 replay. The two silence cases took 98 and 129 events respectively.
 
+| Topology fixture through tick 18048 | Reachable states | Transitions | Horizon states | Maximum BFS depth |
+|---|---:|---:|---:|---:|
+| Pair | 113 | 113 | 1 | 111 |
+| Crossed parallel | 197 | 249 | 1 | 149 |
+| Triangle | 344 | 532 | 1 | 234 |
+
+Every horizon state passed the forwarding-tree oracle and replay.
+The fixed link cut, root loss and lost TCA scenarios ran through tick
+60032 and exercised 463, 600 and 606 events respectively.
+The 1,000 topology networks for seeds 1–1000 exercised 1,739,164
+events through tick 18048 before replay.
+
 ## AnTT contracts and lemmas
 
 | Claim | Domain and source |
@@ -68,6 +80,22 @@ replay. The two silence cases took 98 and 129 events respectively.
 | Phase safety | [Gate](gate/proofs/Safety.antt) proves immediate blocking and disable, both waiting intervals, retiming and checked deadline arithmetic |
 | Per-port permissions | [drive](timed/src/lib.rt) ties learning and forwarding to the returned phase. Forwarding implies learning, which requires an enabled Root or Designated port. Entering Forwarding requires a completed Learning interval |
 | FSM clock and errors | [Combined scan](timed/proofs/Schedule.antt) adds gate deadlines to the earliest bridge timer. The machine step preserves the input on error and never moves time backwards |
+| TCN and TCA | [Signal](change/proofs/Signal.antt) covers decoding the TCN prefix, root window restart and expiry, initial send, retry timing, cancellation and per-role acknowledgement eligibility |
+| Dynamic entries | [Ageing](fdb/proofs/Safety.antt) gives exact expiry, a checked next deadline and the active lifetime. [Learning](fdb/proofs/Learning.antt) proves freshness after update by induction over the table |
+| Topology step | [change::step](change/src/lib.rt) preserves the input on error and never moves the clock backwards |
+
+The signal proofs reason about a local event given detection, role,
+acceptance and acknowledgement inputs. With no fresh detection, TCA
+stops a retry. A new detection can require another notification in the
+same step. These lemmas do not prove that a packet reaches a particular
+bridge or that every transmission in a network trace is correct.
+
+The [FDB contracts](fdb/src/lib.rt) connect the scans to validation,
+removal, insertion and update on a list. The freshness lemma states that
+each output entry is live and that any retained entry for the learned MAC
+has the observation's port and timestamp. It allows an absent key when the
+table is full. Ordering, uniqueness preservation, and the mapping of port
+permissions to table updates are checked separately by tests.
 
 The gate proof includes an inductive bound. Start in Disabled or Blocking at
 tick *s*. Let *d* be a common lower bound on every active Forward Delay.
@@ -136,6 +164,13 @@ deadline ticks, and both control bits. Search continues through tick 7808
 to include the second Forward Delay. The two silence windows and local
 administrative changes are separate tests.
 
+Topology mode extends the state key with notification timers, TC, pending
+acknowledgements, the MAC table and the reported ageing interval. The
+bounded search stops at tick 18048. It covers BPDU traffic and timer
+events on the three intact networks. It introduces no source observations
+or link changes. The horizon assertion checks the forwarding tree. It
+does not require every notification timer to have stopped.
+
 The default limit is 100,000 states per fixture. Exceeding it is an incomplete
 check and returns an error. This search does not quantify over other graphs,
 message loss, timer values, substitutions of IDs or costs, or arbitrary
@@ -175,9 +210,22 @@ resulting graph. [Boundary tests](sim/fsm_test.go) exercise simultaneous
 expiry, disabling the root port, restoring a preferred path, shorter and
 longer delays, bad snapshots and near-limit clocks.
 
-Seven negative controls deliberately make false claims about cost, tie-breaking,
-byte order, deadline overflow, the Max Age boundary, a stale winner and
-forwarding one tick before the end of Learning.
+The [topology scenarios](sim/change_scenarios.go) disable both ends of
+one link at tick 18560 and restore them at 37056. They check both
+components of the split chain, the surviving parallel link and the
+repaired trees. The third case drops the first TCA on a three-bridge
+chain and checks that TCN is retried at tick 8192. Each scenario
+requires a settled forwarding tree and cleared TC, retry and TCA by
+tick 60032. [Driver tests](sim/change_driver_test.go) also cover
+age-suppressed replies, port role changes, coincident expirations, a
+full table, MAC moves and overflow. An [independent Go map](sim/change.go)
+checks the returned sorted entries against each observation and both age limits.
+
+There are nine negative controls. Seven make deliberately false claims
+about cost, tie-breaking, byte order, deadline overflow, the Max Age
+boundary, a stale winner and early forwarding. The two topology controls
+claim that TCA leaves a retry armed and that an entry is live at its exact
+expiry tick.
 Each must fail at its own postcondition.
 
 ## Verification
