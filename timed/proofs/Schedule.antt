@@ -35,9 +35,9 @@ earliest tick hello (p ∷ ps) =
 pub same-priority : (bridge : ℕ) (b : Bpdu) → supersedes bridge b b ≡ true
 same-priority bridge b = grind_qf
 
-pub replace : (tick end : ℕ) (p : Port) (b : Bpdu) →
-    expiry tick b.age b.max_age ≡ Some end →
-    refresh tick p b ≡ Ok (record {
+pub replace : (tick end limit : ℕ) (p : Port) (b : Bpdu) →
+    expiry tick b.age limit ≡ Some end →
+    refresh tick p b limit ≡ Ok (record {
       id = p.id; cost = p.cost; best = Some b; expires = end; hold = p.hold; pending = p.pending;
     })
-replace tick end p b scheduled = grind_qf
+replace tick end limit p b scheduled = grind_qf

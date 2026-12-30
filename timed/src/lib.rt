@@ -153,10 +153,24 @@ fn supersedes(bridge: u64, b: Bpdu, old: Bpdu) -> bool
     b.sender != bridge || b.port <= old.port
 }
 
-fn record(now: u64, p: Port, b: Bpdu) -> Result<Port, Fault>
-    ensures { result ≡ specs.refresh now p b }
+// Election depends only on priority fields. If profiles differ, elect with
+// the proposed information before doing any absolute time arithmetic.
+fn active_limit(s: &State, now: u64, ingress: u16, b: Bpdu) -> Result<u16, Fault> {
+    if b.max_age == s.max_age { return Ok(s.max_age); }
+    let mut proposed = Vec::new();
+    for &p in &s.ports {
+        let mut item = current(now, p);
+        if p.id == ingress { item.best = Some(b); }
+        proposed.push(item);
+    }
+    let selected = stp::winner(s.bridge, &proposed)?;
+    if selected.local == ingress { Ok(b.max_age) } else { Ok(s.max_age) }
+}
+
+fn record(now: u64, p: Port, b: Bpdu, limit: u16) -> Result<Port, Fault>
+    ensures { result ≡ specs.refresh now p b limit }
 {
-    let Some(expires) = expiry(now, b.age, b.max_age) else { return Err(Fault::Overflow); };
+    let Some(expires) = expiry(now, b.age, limit) else { return Err(Fault::Overflow); };
     Ok(Port { id: p.id, cost: p.cost, best: Some(b), expires, hold: p.hold, pending: p.pending })
 }
 
@@ -181,7 +195,13 @@ fn update(s: &State, old: Vector, now: u64, ingress: u16, received: Option<Bpdu>
                 None => local(s.bridge, old, p.id),
             };
             if supersedes(s.bridge, b, prior) {
-                p = record(now, p, b)?;
+                let limit = active_limit(s, now, ingress, b)?;
+                if b.age >= limit {
+                    p.best = None;
+                    p.expires = 0;
+                } else {
+                    p = record(now, p, b, limit)?;
+                }
                 accepted = true;
             }
         }
@@ -245,16 +265,12 @@ fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool
     let mut next = Vec::new();
     for &original in &ports {
         let mut p = original;
-        // A fresh record was timed with the received limit in record().
-        // Other records still use the previous bridge limit (§8.5.6.1).
-        if let Some(b) = p.best {
-            let limit = if accepted && p.id == ingress { b.max_age } else { s.max_age };
-            if limit != values.max_age {
-                let Some(end) = retime(now, p.expires, limit, values.max_age)
-                    else { return Err(Fault::Overflow); };
-                p.expires = end;
-                if end == 0 { p.best = None; }
-            }
+        // Fresh records already use the elected limit (§8.5.6.1).
+        if p.best.is_some() && !(accepted && p.id == ingress) && s.max_age != values.max_age {
+            let Some(end) = retime(now, p.expires, s.max_age, values.max_age)
+                else { return Err(Fault::Overflow); };
+            p.expires = end;
+            if end == 0 { p.best = None; }
         }
         if p.hold <= now { p.hold = 0; }
         if p.id == v.local {

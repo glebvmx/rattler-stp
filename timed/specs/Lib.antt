@@ -37,8 +37,8 @@ supersedes bridge b old =
       (ltb b.cost old.cost))
     (ltb b.root old.root)
 
-abbrev pub refresh : ℕ → Port → Bpdu → Result Port Fault
-refresh tick p b = elim (expiry tick b.age b.max_age) [
+abbrev pub refresh : ℕ → Port → Bpdu → ℕ → Result Port Fault
+refresh tick p b limit = elim (expiry tick b.age limit) [
     None ↦ Err Overflow
   | Some e ↦ Ok (record {
       id = p.id; cost = p.cost; best = Some b; expires = e; hold = p.hold; pending = p.pending;

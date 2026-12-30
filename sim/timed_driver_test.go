@@ -298,6 +298,36 @@ func TestTimedDriver(t *testing.T) {
 			reject(t, b, event{receive, 1, p, f[:]}, invalid)
 		}
 	})
+	t.Run("backup_near_clock_limit", func(t *testing.T) {
+		const end = uint64(math.MaxUint64)
+		receiver := newTimed(bridge{id: 3, ports: []port{{id: p, cost: 1}, {id: q, cost: 1}}})
+		b, _ := apply(t, receiver, event{kind: start, now: end - 2500})
+		primary := initialFrame
+		be.PutUint64(primary[5:], 1)
+		be.PutUint64(primary[17:], 1)
+		be.PutUint16(primary[29:], 1536)
+		be.PutUint16(primary[31:], 256)
+		be.PutUint16(primary[33:], 1024)
+		b, _ = apply(t, b, event{receive, end - 2499, p, primary[:]})
+		backup := initialFrame
+		be.PutUint64(backup[5:], 1)
+		be.PutUint32(backup[13:], 1)
+		be.PutUint64(backup[17:], 2)
+		be.PutUint16(backup[27:], 1)
+		// The backup's advertised limit would overflow. Only the current
+		// bridge limit applies until this port is elected and refreshed.
+		b, _ = apply(t, b, event{receive, end - 2300, q, backup[:]})
+		if b.parent != p || b.timers[0].expires != end-963 || b.timers[1].expires != end-765 {
+			t.Fatalf("incorrect active deadlines %+v", b)
+		}
+		b, _ = apply(t, b, event{kind: advance, now: end - 2244})
+		b, _ = apply(t, b, event{kind: advance, now: end - 963})
+		if b.parent != q || b.root != 1 || b.cost != 2 || b.due != end-765 || b.maxAge != 1536 {
+			t.Fatalf("failed backup promotion near clock limit %+v", b)
+		}
+		// After promotion the advertised limit applies on refresh.
+		reject(t, b, event{receive, b.now, q, backup[:]}, overflow)
+	})
 	t.Run("overflow", func(t *testing.T) {
 		reject(t, pair, event{kind: start, now: math.MaxUint64 - 511}, overflow)
 		b, _ := apply(t, pair, event{kind: start, now: math.MaxUint64 - 512})
