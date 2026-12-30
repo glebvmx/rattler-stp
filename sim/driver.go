@@ -19,6 +19,8 @@ const (
 	receive
 	canonicalize
 	advance
+	disable
+	enable
 )
 
 const (

@@ -92,10 +92,10 @@ func silence(f fixture) bool {
 	return f.name == "root-timeout" || f.name == "backup"
 }
 
-func bootTimed(d *driver, f fixture) (timedNetwork, error) {
+func (mode timedMode) boot(d *driver, f fixture) (timedNetwork, error) {
 	s := timedNetwork{nodes: make([]timedBridge, len(f.g.initial)), queues: make([][]arrival, len(f.g.to))}
 	for i, b := range f.g.initial {
-		s.nodes[i] = newTimed(b)
+		s.nodes[i] = mode.init(b)
 		if _, err := s.apply(d, f, i, event{kind: start}); err != nil {
 			return timedNetwork{}, err
 		}
@@ -132,7 +132,11 @@ func checkClock(b timedBridge, now uint64) error {
 		if (t.expires != 0) != b.ports[i].present || (t.pending && t.hold == 0) {
 			return fmt.Errorf("inconsistent timers on port %04x", b.ports[i].id)
 		}
-		for _, tick := range []uint64{t.expires, t.hold} {
+		var phaseDue uint64
+		if b.gates != nil {
+			phaseDue = b.gates[i].due
+		}
+		for _, tick := range [...]uint64{t.expires, t.hold, phaseDue} {
 			if tick != 0 && (due == 0 || tick < due) {
 				due = tick
 			}
@@ -187,7 +191,7 @@ func (s *timedNetwork) apply(d *driver, f fixture, i int, e event) ([]action, er
 }
 
 // Check the graph only between Hello waves, never while in transit.
-func (s timedNetwork) stable(g *topology) error {
+func (s timedNetwork) stable(g *topology, useActions bool) error {
 	for ch, q := range s.queues {
 		if len(q) != 0 {
 			return fmt.Errorf("channel %d not drained", ch)
@@ -196,6 +200,11 @@ func (s timedNetwork) stable(g *topology) error {
 	snapshot := network{nodes: make([]bridge, len(s.nodes))}
 	for i, b := range s.nodes {
 		snapshot.nodes[i] = b.bridge
+	}
+	if useActions {
+		return reference(g).verifyTree(g, snapshot, func(x endpoint) bool {
+			return s.nodes[x.node].gates[x.port].forward
+		})
 	}
 	return reference(g).verify(g, snapshot)
 }

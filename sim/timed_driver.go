@@ -7,9 +7,12 @@ import (
 	"fmt"
 )
 
-// A timed request sets the high bit of the request length. Both modes have
-// the same 65535-byte payload bound and use untagged response lengths.
-const timedFrame uint32 = 1 << 31
+// Request lengths carry the mode in the two high bits. Response lengths
+// are untagged. All modes use the same 65535-byte payload bound.
+const (
+	timedFrame uint32 = 0x80000000
+	fsmFrame   uint32 = 0xc0000000
+)
 
 type portTimer struct {
 	expires, hold uint64
@@ -23,6 +26,7 @@ type timedBridge struct {
 	maxAge, hello, delay uint16
 	due                  uint64 // Next wake-up returned by Rattler. Zero denotes no deadline.
 	timers               []portTimer
+	gates                []portGate // nil in timed mode, non-nil even on an isolated FSM bridge
 }
 
 func newTimed(b bridge) timedBridge {
@@ -50,6 +54,11 @@ func (b timedBridge) appendTimedState(buf []byte) []byte {
 		buf = be.AppendUint64(buf, t.hold)
 		buf = append(buf, boolByte(t.pending))
 	}
+	for _, g := range b.gates {
+		buf = append(buf, g.phase)
+		buf = be.AppendUint64(buf, g.since)
+		buf = be.AppendUint64(buf, g.due)
+	}
 	return buf
 }
 
@@ -59,11 +68,18 @@ func (d *driver) timed(b timedBridge, e event) (timedBridge, []action, error) {
 	if len(b.timers) != n {
 		return b, nil, errors.New("wrong number of port timers")
 	}
-	if n > 255 || len(e.data) > 65535-fixed-57*n {
+	mode, perPort := timedFrame, 57
+	if b.gates != nil {
+		if len(b.gates) != n {
+			return b, nil, errors.New("wrong number of port states")
+		}
+		mode, perPort = fsmFrame, perPort+17
+	}
+	if n > 255 || len(e.data) > 65535-fixed-perPort*n {
 		return b, nil, errors.New("request exceeds wire format limits")
 	}
-	buf := b.appendTimedState(make([]byte, 4, 4+fixed+57*n+len(e.data)))
-	raw, err := d.exchange(buf, e, timedFrame)
+	buf := b.appendTimedState(make([]byte, 4, 4+fixed+perPort*n+len(e.data)))
+	raw, err := d.exchange(buf, e, mode)
 	if err != nil {
 		return b, nil, err
 	}
@@ -73,6 +89,11 @@ func (d *driver) timed(b timedBridge, e event) (timedBridge, []action, error) {
 	}
 	if !next.started || next.now != e.now {
 		return b, nil, errors.New("unexpected clock in timed response")
+	}
+	if b.gates != nil {
+		if err := checkGates(b, next, e, tx); err != nil {
+			return b, nil, err
+		}
 	}
 	return next, tx, nil
 }
@@ -96,6 +117,26 @@ func parseTimed(b timedBridge, raw []byte) (timedBridge, []action, error) {
 		}
 		next.timers[i] = portTimer{be.Uint64(raw), be.Uint64(raw[8:]), raw[16] == 1}
 		raw = raw[17:]
+	}
+	if b.gates != nil {
+		if len(raw) < 19*n+8 {
+			return b, nil, errors.New("short port state response")
+		}
+		next.gates = make([]portGate, n)
+		for i := range next.gates {
+			if raw[0] > forwarding {
+				return b, nil, fmt.Errorf("invalid phase on %04x", state.ports[i].id)
+			}
+			next.gates[i] = portGate{phase: raw[0], since: be.Uint64(raw[1:]), due: be.Uint64(raw[9:])}
+			raw = raw[17:]
+		}
+		for i := range next.gates {
+			if raw[0] > 1 || raw[1] > 1 {
+				return b, nil, fmt.Errorf("invalid port actions on %04x", state.ports[i].id)
+			}
+			next.gates[i].learn, next.gates[i].forward = raw[0] == 1, raw[1] == 1
+			raw = raw[2:]
+		}
 	}
 	next.due = be.Uint64(raw)
 	if next.due != 0 && next.due <= next.now {

@@ -63,12 +63,17 @@ for t in codec configuration local_tie overflow budget networks; do
     grep -q -- "--- PASS: TestRattler/$t " "$out/tests.log"
 done
 grep -qx "random cases=1000 first_seed=1 deliveries=158592 replay=ok" "$out/tests.log"
-for t in TimedWire TimedSchedule TimedDriver TimedNetworks; do
+for t in TimedWire TimedSchedule TimedDriver TimedNetworks FSMWire FSMOracle FSMDriver FSMNetworks; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done
+for t in deadlines admin backup retime expiry_at_deadline invalid overflow; do
+    grep -q -- "--- PASS: TestFSMDriver/$t " "$out/tests.log"
+done
 grep -qx "timed random cases=1000 first_seed=1 events=796897 replay=ok" "$out/tests.log"
+grep -qx "fsm random cases=1000 first_seed=1 events=1433919 replay=ok" "$out/tests.log"
 for name in pair parallel triangle; do
     grep -q "^timed $name horizon=1152 states=.* replay=ok$" "$out/tests.log"
+    grep -q "^fsm $name horizon=7808 states=.* endpoints=1 .* replay=ok$" "$out/tests.log"
 done
 check_inputs
 (cd bazel-bin && sha256sum --strict -c "$out/proofs.sha256")

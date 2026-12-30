@@ -68,7 +68,7 @@ func run(d *driver, name, replay string, budget, count int, seed uint64) error {
 }
 
 func main() {
-	mode := flag.String("mode", "static", "static or timed")
+	mode := flag.String("mode", "static", "static, timed or fsm")
 	name := flag.String("case", "", "select one deterministic fixture (pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup)")
 	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN and tick@tN for timed cases")
 	budget := flag.Int("budget", 100000, "maximum number of BFS states per topology")
@@ -80,8 +80,10 @@ func main() {
 		switch *mode {
 		case "static":
 			err = run(d, *name, *replay, *budget, *count, *seed)
-		case "timed":
-			err = runTimed(d, *name, *replay, *budget, *count, *seed)
+		case timers.name:
+			err = timers.run(d, *name, *replay, *budget, *count, *seed)
+		case fsm.name:
+			err = fsm.run(d, *name, *replay, *budget, *count, *seed)
 		default:
 			err = fmt.Errorf("unknown mode %q", *mode)
 		}

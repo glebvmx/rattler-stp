@@ -42,6 +42,14 @@ func TestTimedSchedule(t *testing.T) {
 }
 
 func TestTimedNetworks(t *testing.T) {
+	checkTimedNetworks(t, timers)
+}
+
+func TestFSMNetworks(t *testing.T) {
+	checkTimedNetworks(t, fsm)
+}
+
+func checkTimedNetworks(t *testing.T, mode timedMode) {
 	if testing.Short() {
 		t.Skip("integration requires STP_DRIVER")
 	}
@@ -56,31 +64,31 @@ func TestTimedNetworks(t *testing.T) {
 	})
 	pair := examples()[0]
 	t.Run("budget", func(t *testing.T) {
-		_, err := searchTimed(d, pair, 1)
-		if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), "-mode timed -case pair -replay 1@c0") {
+		_, err := mode.search(d, pair, 1)
+		if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), "-mode "+mode.name+" -case pair -replay 1@c0") {
 			t.Fatalf("expected incomplete timed search with witness, got %v", err)
 		}
 	})
 	t.Run("trace", func(t *testing.T) {
-		s, path, err := simulateTimed(d, pair, []string{"1@c1", "1@c0", "256@t0"}, nil, runUntil)
+		s, path, err := mode.simulate(d, pair, []string{"1@c1", "1@c0", "256@t0"}, nil, mode.until)
 		if err != nil {
 			t.Fatal(err)
 		}
-		end, again, err := simulateTimed(d, pair, strings.Split(traceText(path), ","), nil, runUntil)
+		end, again, err := mode.simulate(d, pair, strings.Split(traceText(path), ","), nil, mode.until)
 		if err != nil || !slices.Equal(path, again) || end.key() != s.key() {
 			t.Fatalf("saved trace did not replay: %v", err)
 		}
-		if _, _, err := simulateTimed(d, pair, []string{"2@c0"}, nil, runUntil); err == nil {
+		if _, _, err := mode.simulate(d, pair, []string{"2@c0"}, nil, mode.until); err == nil {
 			t.Fatal("invalid delivery time accepted")
 		}
 	})
 	t.Run("fixtures", func(t *testing.T) {
-		if err := runTimed(d, "", "", 100000, 0, 1); err != nil {
+		if err := mode.run(d, "", "", 100000, 0, 1); err != nil {
 			t.Fatal(err)
 		}
 	})
 	t.Run("random", func(t *testing.T) {
-		if err := runTimedRandom(d, 1000, 1); err != nil {
+		if err := mode.random(d, 1000, 1); err != nil {
 			t.Fatal(err)
 		}
 	})

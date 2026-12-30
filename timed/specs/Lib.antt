@@ -6,7 +6,8 @@ from RattleGenerated.Prelude use
 from Rattle.bpdu.types use Bpdu
 from Rattle.election.specs use Vector
 from Rattle.timers.specs use live, expiry
-from Rattle.stp.types use Port as StaticPort, Fault, Overflow
+from Rattle.stp.types use Port as StaticPort, Fault, Overflow, Role, Blocked, Designated, Root
+from std.Bool use true, false
 from Rattle.stp.specs use scan
 from Rattle.timed.types use Port
 
@@ -55,3 +56,8 @@ combined first (g ∷ gs) = combined (earlier first g.due) gs
 
 abbrev pub wakeup : ℕ → List Port → List Gate → Option ℕ
 wakeup hello ps gs = let tick = combined (due hello ps) gs in cond (eqb tick 0) None (Some tick)
+
+abbrev pub eligible : Role → Bool
+eligible Blocked = false
+eligible Root = true
+eligible Designated = true

@@ -401,11 +401,23 @@ pub fn machine_deadline(m: &Machine) -> Option<u64>
     if tick == 0 { None } else { Some(tick) }
 }
 
-fn control(g: Gate) -> Control
-    ensures { result.learn ≡ specs.learn g }
-    ensures { result.forward ≡ specs.forward g }
+fn drive(old: Gate, enabled: bool, role: Role, now: u64, delay: u16)
+    -> Option<(Gate, Control)>
+    ensures { (x : _) → result ≡ Some x → x.1.learn ≡ specs.learn x.0 }
+    ensures { (x : _) → result ≡ Some x → x.1.forward ≡ specs.forward x.0 }
+    ensures { (x : _) → result ≡ Some x → x.1.learn ≡ true → enabled ≡ true }
+    ensures { (x : _) → result ≡ Some x → x.1.learn ≡ true → specs.eligible role ≡ true }
+    ensures { (x : _) → result ≡ Some x → x.1.forward ≡ true → x.1.learn ≡ true }
+    ensures { (x : _) → result ≡ Some x → x.1.forward ≡ true → specs.forward old ≡ false → old.phase ≡ 3 }
+    ensures { (x : _) → result ≡ Some x → x.1.forward ≡ true → specs.forward old ≡ false → old.since + delay ≤ now }
 {
-    Control { learn: gate::learn(g), forward: gate::forward(g) }
+    let eligible = match role {
+        Role::Blocked => false,
+        Role::Root => true,
+        Role::Designated => true,
+    };
+    let g = gate::advance(old, enabled, eligible, now, delay)?;
+    Some((g, Control { learn: gate::learn(g), forward: gate::forward(g) }))
 }
 
 fn consistent(s: &State, v: Vector, p: Port, g: Gate) -> bool {
@@ -466,14 +478,9 @@ fn apply_input(m: &Machine, input: Input<'_>) -> Result<(Machine, Output), Fault
         let old = m.gates[i];
         let id = state.ports[i].id;
         let enabled = id != disable && (old.phase != 0 || id == enable);
-        let eligible = match actions.roles[i] {
-            Role::Blocked => false,
-            Role::Root => true,
-            Role::Designated => true,
-        };
-        let Some(g) = gate::advance(old, enabled, eligible, now, state.delay)
+        let Some((g, control)) = drive(old, enabled, actions.roles[i], now, state.delay)
             else { return Err(Fault::Overflow); };
-        controls.push(control(g));
+        controls.push(control);
         gates.push(g);
     }
     Ok((Machine { state, gates }, Output { actions, controls }))

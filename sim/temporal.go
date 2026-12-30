@@ -10,8 +10,30 @@ import (
 	"strings"
 )
 
+// In FSM mode the small graphs are explored through two Forward Delays.
+// Allow extra Hello waves in longer runs for late changes of eligibility.
+type timedMode struct {
+	name           string
+	horizon, until uint64
+}
+
+var (
+	timers = timedMode{"timed", searchUntil, runUntil}
+	fsm    = timedMode{"fsm", runUntil, 31*helloTicks + 128}
+)
+
+func (mode timedMode) init(b bridge) timedBridge {
+	if mode == fsm {
+		return newFSM(b)
+	}
+	return newTimed(b)
+}
+
 func (b timedBridge) appendObserved(buf []byte) []byte {
 	buf = b.appendTimedState(buf)
+	for _, g := range b.gates {
+		buf = append(buf, boolByte(g.learn), boolByte(g.forward))
+	}
 	buf = be.AppendUint64(buf, b.due)
 	buf = be.AppendUint64(buf, b.root)
 	buf = be.AppendUint32(buf, b.cost)
@@ -36,20 +58,20 @@ func (s timedNetwork) key() string {
 	return string(buf)
 }
 
-func timedWitness(f fixture, path []scheduled, err error) error {
+func (mode timedMode) witness(f fixture, path []scheduled, err error) error {
 	if len(path) == 0 {
-		return fmt.Errorf("%w (replay with -mode timed -case %s)", err, f.name)
+		return fmt.Errorf("%w (replay with -mode %s -case %s)", err, mode.name, f.name)
 	}
-	return fmt.Errorf("%w (replay with -mode timed -case %s -replay %s)", err, f.name, traceText(path))
+	return fmt.Errorf("%w (replay with -mode %s -case %s -replay %s)", err, mode.name, f.name, traceText(path))
 }
 
 // A timed search ends at the horizon. Periodic traffic prevents quiescence.
-func searchTimed(d *driver, f fixture, budget int) (stats, error) {
+func (mode timedMode) search(d *driver, f fixture, budget int) (stats, error) {
 	var result stats
 	if budget < 1 {
 		return result, fmt.Errorf("state budget must be positive")
 	}
-	initial, err := bootTimed(d, f)
+	initial, err := mode.boot(d, f)
 	if err != nil {
 		return result, err
 	}
@@ -62,19 +84,19 @@ func searchTimed(d *driver, f fixture, budget int) (stats, error) {
 	result.states = 1
 	for i := 0; i < len(vertices); i++ {
 		v := vertices[i]
-		opts := v.state.choices(searchUntil)
+		opts := v.state.choices(mode.horizon)
 		if len(opts) == 0 {
 			result.terminals++
-			if err := v.state.stable(f.g); err != nil {
-				return result, timedWitness(f, v.path, err)
+			if err := mode.checkpoint(v.state, f, mode.horizon); err != nil {
+				return result, mode.witness(f, v.path, err)
 			}
 			// Replay the first (shortest) path to each horizon state from boot.
-			end, _, err := simulateTimed(d, f, strings.Split(traceText(v.path), ","), nil, searchUntil)
+			end, _, err := mode.simulate(d, f, strings.Split(traceText(v.path), ","), nil, mode.horizon)
 			if err != nil {
-				return result, timedWitness(f, v.path, err)
+				return result, mode.witness(f, v.path, err)
 			}
 			if end.key() != v.state.key() {
-				return result, timedWitness(f, v.path, fmt.Errorf("horizon replay diverged"))
+				return result, mode.witness(f, v.path, fmt.Errorf("horizon replay diverged"))
 			}
 		}
 		for _, next := range opts {
@@ -82,14 +104,14 @@ func searchTimed(d *driver, f fixture, budget int) (stats, error) {
 			child := v.state.clone()
 			path := append(slices.Clip(v.path), next)
 			if _, err := child.fire(d, f, next); err != nil {
-				return result, timedWitness(f, path, err)
+				return result, mode.witness(f, path, err)
 			}
 			key := child.key()
 			if seen[key] {
 				continue
 			}
 			if len(vertices) >= budget {
-				return result, timedWitness(f, path, fmt.Errorf("incomplete timed search, state budget %d exhausted", budget))
+				return result, mode.witness(f, path, fmt.Errorf("incomplete timed search, state budget %d exhausted", budget))
 			}
 			vertices = append(vertices, visit{child, path})
 			seen[key] = true
@@ -107,9 +129,9 @@ func searchTimed(d *driver, f fixture, budget int) (stats, error) {
 // silenceFrom-helloTicks and received one tick later, with age zero.
 const preferredExpiry = silenceFrom - helloTicks + 1 + maxAgeTicks
 
-func (s timedNetwork) checkpoint(f fixture, at uint64) error {
+func (mode timedMode) checkpoint(s timedNetwork, f fixture, at uint64) error {
 	if !silence(f) || at < preferredExpiry-1 || at >= silenceUntil {
-		return s.stable(f.g)
+		return s.stable(f.g, mode == fsm && at >= mode.horizon)
 	}
 	x := f.g.to[0]
 	b := s.nodes[x.node]
@@ -133,18 +155,21 @@ func (s timedNetwork) checkpoint(f fixture, at uint64) error {
 			b.cost != uint32(b.ports[alt].cost) || b.roles[alt] != rootPort {
 			return fmt.Errorf("did not promote the remaining parallel path")
 		}
+		if mode == fsm && (b.gates[alt].phase != listening || b.gates[alt].since != preferredExpiry) {
+			return fmt.Errorf("promoted backup did not start its own listening interval")
+		}
 	}
 	return nil
 }
 
 // Prefixes contain tick@c<channel> or tick@t<bridge>. For deterministic
 // fixtures, continue with the lowest eligible channel after the prefix.
-func simulateTimed(d *driver, f fixture, prefix []string, r *rand.Rand, until uint64) (timedNetwork, []scheduled, error) {
-	s, err := bootTimed(d, f)
+func (mode timedMode) simulate(d *driver, f fixture, prefix []string, r *rand.Rand, until uint64) (timedNetwork, []scheduled, error) {
+	s, err := mode.boot(d, f)
 	if err != nil {
 		return s, nil, err
 	}
-	replay, err := bootTimed(d, f)
+	replay, err := mode.boot(d, f)
 	if err != nil {
 		return s, nil, err
 	}
@@ -155,8 +180,8 @@ func simulateTimed(d *driver, f fixture, prefix []string, r *rand.Rand, until ui
 	limits := []uint64{until}
 	if silence(f) {
 		limits = []uint64{searchUntil, preferredExpiry - 1, preferredExpiry, silenceUntil - 1, until}
-	} else if until > searchUntil && (f.name == "pair" || f.name == "parallel" || f.name == "triangle") {
-		limits = []uint64{searchUntil, until}
+	} else if until > mode.horizon && (f.name == "pair" || f.name == "parallel" || f.name == "triangle") {
+		limits = []uint64{mode.horizon, until}
 	}
 	for _, limit := range limits {
 		for {
@@ -194,7 +219,7 @@ func simulateTimed(d *driver, f fixture, prefix []string, r *rand.Rand, until ui
 				return s, path, fmt.Errorf("replay diverged at %s", chosen)
 			}
 		}
-		if err := s.checkpoint(f, limit); err != nil {
+		if err := mode.checkpoint(s, f, limit); err != nil {
 			return s, path, fmt.Errorf("tick %d: %w", limit, err)
 		}
 	}
@@ -207,7 +232,7 @@ func simulateTimed(d *driver, f fixture, prefix []string, r *rand.Rand, until ui
 	return s, path, nil
 }
 
-func runTimed(d *driver, name, replay string, budget, count int, seed uint64) error {
+func (mode timedMode) run(d *driver, name, replay string, budget, count int, seed uint64) error {
 	if replay != "" && name == "" {
 		return fmt.Errorf("-replay requires -case")
 	}
@@ -219,46 +244,51 @@ func runTimed(d *driver, name, replay string, budget, count int, seed uint64) er
 			continue
 		}
 		if name == "" && (f.name == "pair" || f.name == "parallel" || f.name == "triangle") {
-			m, err := searchTimed(d, f, budget)
+			m, err := mode.search(d, f, budget)
 			if err != nil {
 				return fmt.Errorf("%s: %w", f.name, err)
 			}
-			fmt.Printf("timed %s horizon=%d states=%d transitions=%d endpoints=%d max_depth=%d replay=ok\n", f.name, searchUntil, m.states, m.transitions, m.terminals, m.maxDepth)
+			fmt.Printf("%s %s horizon=%d states=%d transitions=%d endpoints=%d max_depth=%d replay=ok\n", mode.name, f.name, mode.horizon, m.states, m.transitions, m.terminals, m.maxDepth)
 		}
 		var prefix []string
 		if replay != "" {
 			prefix = strings.Split(replay, ",")
 		}
-		_, path, err := simulateTimed(d, f, prefix, nil, runUntil)
+		end, path, err := mode.simulate(d, f, prefix, nil, mode.until)
 		if err != nil {
-			return timedWitness(f, path, err)
+			return mode.witness(f, path, err)
 		}
-		fmt.Printf("timed %s horizon=%d events=%d replay=ok\n", f.name, runUntil, len(path))
+		fmt.Printf("%s %s horizon=%d events=%d replay=ok\n", mode.name, f.name, mode.until, len(path))
 		if name != "" {
+			for _, b := range end.nodes {
+				for i, g := range b.gates {
+					fmt.Printf("bridge=%016x port=%04x phase=%s learn=%t forward=%t\n", b.id, b.ports[i].id, phaseName[g.phase], g.learn, g.forward)
+				}
+			}
 			fmt.Printf("trace=%s\n", traceText(path))
 			return nil
 		}
 	}
 	if name != "" {
-		return fmt.Errorf("unknown timed case %q", name)
+		return fmt.Errorf("unknown %s case %q", mode.name, name)
 	}
-	return runTimedRandom(d, count, seed)
+	return mode.random(d, count, seed)
 }
 
-func runTimedRandom(d *driver, count int, seed uint64) error {
+func (mode timedMode) random(d *driver, count int, seed uint64) error {
 	total := 0
 	for i := range count {
 		k := seed + uint64(i)
 		r := rand.New(rand.NewPCG(k, 1))
 		f := fixture{"random", randomTopology(r)}
-		_, path, err := simulateTimed(d, f, nil, r, runUntil)
+		_, path, err := mode.simulate(d, f, nil, r, mode.until)
 		if err != nil {
-			return fmt.Errorf("replay with -mode timed -random 1 -seed %d: %w", k, err)
+			return fmt.Errorf("replay with -mode %s -random 1 -seed %d: %w", mode.name, k, err)
 		}
 		total += len(path)
 	}
 	if count != 0 {
-		fmt.Printf("timed random cases=%d first_seed=%d events=%d replay=ok\n", count, seed, total)
+		fmt.Printf("%s random cases=%d first_seed=%d events=%d replay=ok\n", mode.name, count, seed, total)
 	}
 	return nil
 }

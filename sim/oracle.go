@@ -66,6 +66,14 @@ func (g *topology) prefer(v, a, b int) bool {
 }
 
 func (o oracle) verify(g *topology, s network) error {
+	return o.verifyTree(g, s, func(x endpoint) bool {
+		return s.nodes[x.node].roles[x.port] != blocked
+	})
+}
+
+// At an FSM horizon use the actual forwarding actions. For earlier role
+// snapshots, use the candidate tree implied by the election.
+func (o oracle) verifyTree(g *topology, s network, active func(endpoint) bool) error {
 	if len(s.enabled()) != 0 {
 		return fmt.Errorf("network still has pending deliveries")
 	}
@@ -108,7 +116,11 @@ func (o oracle) verify(g *topology, s network) error {
 		if better != (rx == designated) {
 			return fmt.Errorf("wrong designated endpoint on link %d", ch/2)
 		}
-		if rx != blocked && ry != blocked {
+		fx, fy := active(x), active(y)
+		if fx != (rx != blocked) || fy != (ry != blocked) {
+			return fmt.Errorf("link %d has unsettled forwarding actions", ch/2)
+		}
+		if fx && fy {
 			adj[x.node] = append(adj[x.node], y.node)
 			adj[y.node] = append(adj[y.node], x.node)
 			links++
