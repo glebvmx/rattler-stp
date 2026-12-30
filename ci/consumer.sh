@@ -3,11 +3,10 @@
 # Verify an existing source archive as an external Bazel dependency.
 set -euo pipefail
 umask 077
-archive=$(realpath -e "${1:?source archive}")
+original=$(realpath -e "${1:?source archive}")
 digest=${2:?expected SHA-256}
 [[ $digest =~ ^[0-9a-f]{64}$ ]]
-test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
-test "$(gzip -dc "$archive" | git get-tar-commit-id)" = "${EXPECTED_SHA:?}"
+[[ ${EXPECTED_SHA:?} =~ ^[0-9a-f]{40}$ ]]
 tools=$(realpath -e "${RATTLE_ROOT:?}/..")
 work=$(realpath -e "${BAZEL_ROOT:?}")
 root=$(pwd -P)
@@ -15,7 +14,20 @@ source "$root/ci/inputs.sh"
 exec 9>"$work/verify.lock"
 flock -n 9
 check_inputs
-client="$work/consumer-$digest"
+snapshot=$(mktemp -d "$work/consumer-$digest.XXXXXXXX")
+archive="$snapshot/rattler-stp-0.1.0.tar.gz"
+cp -- "$original" "$archive"
+chmod 400 "$archive"
+test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
+gzip -dc "$archive" > "$snapshot/source.tar"
+test "$(git get-tar-commit-id < "$snapshot/source.tar")" = "$EXPECTED_SHA"
+# Bazel must use the caller's pin even if the file is replaced later.
+integrity=$(
+    for ((i=0; i<64; i+=2)); do
+        printf '%b' "\\x${digest:i:2}"
+    done | base64 -w0
+)
+client="$snapshot/client"
 mkdir -p "$client"/{src,proofs}
 cd "$client"
 cat >MODULE.bazel <<END
@@ -25,7 +37,7 @@ bazel_dep(name = "rattler_stp", version = "0.1.0")
 archive_override(
     module_name = "rattler_stp",
     urls = ["file://$archive"],
-    integrity = "sha256-$(openssl dgst -sha256 -binary "$archive" | base64 -w0)",
+    integrity = "sha256-$integrity",
     strip_prefix = "rattler-stp-0.1.0",
 )
 END
@@ -56,4 +68,6 @@ cmp bazel-bin/client bazel-bin/client.verdict
 test ! -s bazel-bin/client.verdict.axioms
 bazel-bin/client
 check_inputs
+test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
+cmp "$archive" "$original"
 printf 'Verified consumer %s %s\n' "$EXPECTED_SHA" "$digest"

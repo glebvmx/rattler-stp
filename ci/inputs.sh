@@ -1,10 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sourced by the stand and release consumer under set -euo pipefail.
 check_tree() {
-    local status
-    test "$(git -C "$1" rev-parse HEAD)" = "$2"
-    status=$(git -C "$1" status --porcelain --untracked-files=all)
+    local tree=$1 status path target
+    test "$(git -C "$tree" rev-parse HEAD)" = "$2"
+    status=$(git -C "$tree" status --porcelain --untracked-files=all)
     test -z "$status"
+    # No exclude rules here. Even ignored sources can be picked up by go test.
+    git -C "$tree" ls-files --others -z | while IFS= read -r -d '' path; do
+        if [[ $tree == "$tools" ]]; then
+            # The two control binaries are checked separately by SHA-256.
+            case "$path" in
+                rattle/build/rattle|rattle/build/cargo/release/antt) continue ;;
+            esac
+        elif [[ -L $tree/$path ]]; then
+            target="$work/output-base/execroot/_main"
+            case "$path" in
+                bazel-bin) target+=/bazel-out/k8-fastbuild/bin ;;
+                bazel-testlogs) target+=/bazel-out/k8-fastbuild/testlogs ;;
+                bazel-out) target+=/bazel-out ;;
+                "bazel-${root##*/}") ;;
+                *) target= ;;
+            esac
+            if [[ -n $target && $(readlink "$tree/$path") == "$target" ]]; then
+                continue
+            fi
+        fi
+        printf 'Unexpected input %q\n' "$path" >&2
+        exit 1
+    done
 }
 
 check_inputs() {
