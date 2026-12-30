@@ -1,0 +1,23 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use Bool, Option, None, Some, cond, eqb, ltb, not, true, false, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌-◌
+from Rattle.gate.types use Gate
+from Rattle.gate.specs use stopped
+from Rattle.rapid.specs use transition
+from Rattle.timers.specs use deadline
+
+abbrev pub lifetime : ℕ → ℕ
+lifetime age = cond (ltb age 3584) 1536 (5120 - age)
+
+abbrev pub expiry : ℕ → ℕ → Option ℕ
+expiry now age = cond (ltb age 5120) (deadline now (lifetime age)) None
+
+abbrev pub fresh : ℕ → ℕ → ℕ → ℕ → Bool
+fresh now end epoch received = eqb epoch received && ltb now end
+
+abbrev pub drive : Gate → ℕ → Bool → ℕ → Bool → Bool → Bool → ℕ → Option Gate
+drive old r enabled end reset sync match-ack now =
+    cond enabled (cond (ltb now end)
+        (cond (eqb r 2 && not reset && match-ack && eqb old.phase 1)
+            (Some (stopped 4))
+            (transition (cond reset (stopped 1) old) r sync (match-ack && not reset) now))
+        (Some (stopped 1))) (Some (stopped 0))

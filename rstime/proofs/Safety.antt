@@ -1,0 +1,21 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use Bool, Some, None, true, false, ℕ, ◌≡◌, ◌≢◌, ◌+◌, ◌≤◌, ◌<◌
+from Rattle.gate.types use Gate
+from Rattle.gate.specs use stopped
+from Rattle.rstime.specs use expiry, fresh, drive
+
+pub bounded : (now age end : ℕ) → expiry now age ≡ Some end →
+    (now < end) × (end ≤ now + 1536) × (end + age ≤ now + 5120)
+bounded now age end live = (grind_qf, grind_qf, grind_qf)
+
+pub stale : (now end epoch received : ℕ) → epoch ≢ received →
+    fresh now end epoch received ≡ false
+stale now end epoch received different = grind_qf
+
+pub expired : (old : Gate) (r end now : ℕ) (reset sync match-ack : Bool) →
+    end ≤ now → drive old r true end reset sync match-ack now ≡ Some (stopped 1)
+expired old r end now reset sync match-ack elapsed = grind_qf
+
+pub cut : (old : Gate) (r end now : ℕ) (reset sync match-ack : Bool) →
+    drive old r false end reset sync match-ack now ≡ Some (stopped 0)
+cut old r end now reset sync match-ack = grind_qf

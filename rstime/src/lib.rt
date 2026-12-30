@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Timed point-to-point profile. A local link incarnation accompanies RX.
+#![total]
+
+use bpdu::Bpdu;
+use election::{Vector, add_cost};
+use gate::Gate;
+use stp::{Port, Fault};
+use rapid::{Actions, Transmission};
+use timers::deadline;
+
+#[derive(Clone, Copy)]
+pub struct Clock {
+    pub expires: u64,
+    pub epoch: u64,
+    pub tc_until: u64,
+}
+
+#[derive(Drop)]
+pub struct State {
+    pub bridge: u64,
+    pub ports: Vec<Port>,
+    pub gates: Vec<Gate>,
+    pub clocks: Vec<Clock>,
+    pub started: bool,
+    pub now: u64,
+    pub hello_at: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event<'a> {
+    Start(u64),
+    Advance(u64),
+    Receive(u64, u16, u64, &'a [u8]),
+    Disable(u64, u16),
+    Enable(u64, u16),
+}
+
+#[derive(Drop)]
+pub struct Output {
+    pub actions: Actions,
+    pub flush: Vec<bool>,
+}
+
+pub fn expiry(now: u64, age: u16) -> Option<u64>
+    ensures { result ≡ specs.expiry now age }
+{
+    if age >= 5120 { return None; }
+    deadline(now, if age < 3584 { 1536 } else { 5120 - age })
+}
+
+pub fn fresh(now: u64, end: u64, epoch: u64, received: u64) -> bool
+    ensures { result ≡ specs.fresh now end epoch received }
+{
+    epoch == received && now < end
+}
+
+pub fn drive(old: Gate, role: u8, enabled: bool, end: u64, reset: bool,
+        sync: bool, matched: bool, now: u64) -> Option<Gate>
+    ensures { result ≡ specs.drive old role enabled end reset sync matched now }
+{
+    if !enabled { return Some(Gate { phase: 0, since: 0, due: 0 }); }
+    let closed = Gate { phase: 1, since: 0, due: 0 };
+    if now >= end { return Some(closed); }
+    // A cold Designated port already has a proposal outstanding even
+    // before hearing its first peer. Its matching echo proves liveness.
+    if role == 2 && !reset && matched && old.phase == 1 {
+        return Some(Gate { phase: 4, since: 0, due: 0 });
+    }
+    rapid::transition(if reset { closed } else { old }, role, sync, matched && !reset, now)
+}
+
+fn earlier(a: u64, b: u64) -> u64 {
+    if a == 0 || (b != 0 && b < a) { b } else { a }
+}
+
+pub fn due(s: &State) -> u64 {
+    let mut t = s.hello_at;
+    for g in &s.gates { t = earlier(t, g.due); }
+    for c in &s.clocks { t = earlier(earlier(t, c.expires), c.tc_until); }
+    t
+}
+
+fn profile(b: Bpdu) -> bool {
+    if b.age >= 5120 || b.max_age != 5120 || b.hello != 512 || b.delay != 3840 ||
+        b.port % 4096 == 0 { return false; }
+    match b.flags & 254 {
+        4 | 8 | 12 | 14 | 24 | 28 | 56 | 60 | 120 => true,
+        _ => false,
+    }
+}
+
+fn local(bridge: u64, v: Vector, port: u16, age: u16, flags: u8) -> Bpdu {
+    Bpdu { root: v.root, cost: v.cost, sender: bridge, port,
+        flags, age, max_age: 5120, hello: 512, delay: 3840 }
+}
+
+fn echo(b: Bpdu, bridge: u64, v: Vector, id: u16) -> bool {
+    b.flags & 254 == 120 && b.sender == bridge && b.port == id &&
+        b.root == v.root && b.cost == v.cost
+}
+
+fn valid(s: &State, p: Port, c: Clock, g: Gate) -> bool {
+    if c.expires != 0 && (c.expires <= s.now || c.expires - s.now > 1536) { return false; }
+    if c.tc_until != 0 && (c.tc_until <= s.now || c.tc_until - s.now > 1024) { return false; }
+    if let Some(b) = p.best {
+        if !profile(b) || b.flags & 12 != 12 || c.expires == 0 { return false; }
+    }
+    if !s.started && (g.phase != 0 || c.epoch != 0) { return false; }
+    if g.phase > 4 || (g.phase >= 2 && c.expires == 0) { return false; }
+    if g.phase == 0 && (c.expires != 0 || c.tc_until != 0) { return false; }
+    if g.phase == 2 || g.phase == 3 {
+        return g.since <= s.now && s.now < g.due && g.due - g.since == 3840;
+    }
+    g.since == 0 && g.due == 0
+}
+
+#[derive(Clone, Copy)]
+struct Input {
+    now: u64,
+    start: bool,
+    advance: bool,
+    target: u16,
+    epoch: u64,
+    enable: bool,
+    wire: Option<Bpdu>,
+}
+
+fn input(event: Event<'_>) -> Option<Input> {
+    let (now, start, advance, target, epoch, enable, wire) = match event {
+        Event::Start(t) => (t, true, false, 0, 0, false, None),
+        Event::Advance(t) => (t, false, true, 0, 0, false, None),
+        Event::Enable(t, p) => (t, false, false, p, 0, true, None),
+        Event::Disable(t, p) => (t, false, false, p, 0, false, None),
+        Event::Receive(t, p, generation, bytes) => {
+            let b = rstbpdu::decode(bytes)?;
+            if !profile(b) { return None; }
+            (t, false, false, p, generation, false, Some(b))
+        }
+    };
+    if !advance && !start && target == 0 { return None; }
+    Some(Input { now, start, advance, target, epoch, enable, wire })
+}
+
+// The last designated advertisement replaces even a superior old vector.
+// A withdrawal from the same point-to-point peer must not keep a lost root.
+fn collect(s: &State, e: Input, old: Vector) -> Result<(Vec<Port>, Vec<Clock>), Fault> {
+    let mut ports = Vec::new();
+    let mut clocks = Vec::new();
+    let mut previous = 0;
+    let mut used = [false; 4096];
+    let mut found = false;
+    for i in 0..s.ports.len() {
+        if i >= s.ports.len() || i >= s.gates.len() || i >= s.clocks.len() {
+            return Err(Fault::Invalid);
+        }
+        let mut p = s.ports[i];
+        let mut c = s.clocks[i];
+        let g = s.gates[i];
+        let number = (p.id % 4096) as usize;
+        if number == 0 || number >= 4096 || p.id <= previous || p.cost == 0 {
+            return Err(Fault::Invalid);
+        }
+        if used[number] || !valid(s, p, c, g) { return Err(Fault::Invalid); }
+        previous = p.id;
+        used[number] = true;
+        if c.expires <= e.now {
+            c.expires = 0;
+            p.best = None;
+        }
+        if c.tc_until <= e.now { c.tc_until = 0; }
+        if p.id == e.target {
+            found = true;
+            if let Some(b) = e.wire {
+                if g.phase == 0 || e.epoch != c.epoch { return Err(Fault::Invalid); }
+                let ack = b.flags & 254 == 120;
+                if !ack || (echo(b, s.bridge, old, p.id) &&
+                    rapid::role(old.local, local(s.bridge, old, p.id, 0, 14), p.best) == 2) {
+                    let Some(end) = expiry(e.now, b.age) else { return Err(Fault::Overflow); };
+                    if !fresh(e.now, end, c.epoch, e.epoch) { return Err(Fault::Invalid); }
+                    c.expires = end;
+                    if b.flags & 12 == 12 {
+                        if add_cost(b.cost, p.cost).is_none() { return Err(Fault::Overflow); }
+                        p.best = Some(b);
+                    } else {
+                        p.best = None;
+                    }
+                }
+            } else {
+                if e.enable != (g.phase == 0) { return Err(Fault::Invalid); }
+                if c.epoch == u64::MAX { return Err(Fault::Overflow); }
+                c = Clock { expires: 0, epoch: c.epoch + 1, tc_until: 0 };
+                p.best = None;
+            }
+        }
+        ports.push(p);
+        clocks.push(c);
+    }
+    if e.target != 0 && !found { return Err(Fault::Invalid); }
+    Ok((ports, clocks))
+}
+
+fn received_proposal(e: Input, v: Vector) -> bool {
+    match e.wire {
+        None => false,
+        Some(b) => v.local == e.target && b.flags & 254 == 14,
+    }
+}
+
+fn enabled(e: Input, id: u16, prior: Gate) -> bool {
+    if e.start { return true; }
+    if e.target == id && e.wire.is_none() { return e.enable; }
+    prior.phase != 0
+}
+
+fn age(ports: &[Port], v: Vector) -> u16 {
+    for p in ports {
+        if p.id == v.local {
+            if let Some(b) = p.best {
+                if b.age >= 4864 { return 5120; }
+                return b.age + 256;
+            }
+        }
+    }
+    0
+}
+
+fn flags(role: u8, phase: u8) -> u8 {
+    if role == 2 { return if phase == 4 { 60 } else { 14 }; }
+    if role == 1 {
+        if phase == 4 { return 56; }
+        return if phase == 3 { 24 } else { 8 };
+    }
+    4
+}
+
+fn apply(s: &State, e: Input) -> Result<(State, Output), Fault>
+    ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
+{
+    let now = e.now;
+    if s.ports.len() > 255 || s.gates.len() != s.ports.len() || s.clocks.len() != s.ports.len() ||
+       e.start == s.started || now < s.now || !timers::allowed(s.now, now, due(s), e.advance) {
+        return Err(Fault::Invalid);
+    }
+    if s.started {
+        if s.hello_at <= s.now || s.hello_at - s.now > 512 { return Err(Fault::Invalid); }
+    } else if s.now != 0 || s.hello_at != 0 {
+        return Err(Fault::Invalid);
+    }
+    let periodic = e.start || now == s.hello_at;
+    let mut hello_at = s.hello_at;
+    if periodic {
+        let Some(next) = deadline(now, 512) else { return Err(Fault::Overflow); };
+        hello_at = next;
+    }
+    let old = stp::winner(s.bridge, &s.ports)?;
+    let (ports, observed) = collect(s, e, old)?;
+    let v = stp::winner(s.bridge, &ports)?;
+    let changed = old.root != v.root || old.cost != v.cost || old.local != v.local;
+    let sync = received_proposal(e, v);
+    let reset = changed || sync;
+    let tx_age = age(&ports, v);
+    let mut roles = Vec::new();
+    let mut gates = Vec::new();
+    let mut detected = false;
+    let mut incoming = 0;
+    for i in 0..ports.len() {
+        if i >= ports.len() || i >= observed.len() || i >= s.gates.len() { return Err(Fault::Invalid); }
+        let p = ports[i];
+        let prior = s.gates[i];
+        let on = enabled(e, p.id, prior);
+        let ours = local(s.bridge, v, p.id, 0, 14);
+        let r = if on { rapid::role(v.local, ours, p.best) } else { 0 };
+        let mut matched = false;
+        if let Some(b) = e.wire {
+            if p.id == e.target {
+                matched = echo(b, s.bridge, v, p.id);
+                if b.flags & 1 != 0 && (b.flags & 254 != 120 || matched) && (r == 1 || r == 2) {
+                    incoming = p.id;
+                }
+            }
+        }
+        let Some(g) = drive(prior, r, on, observed[i].expires, reset, sync, matched, now)
+            else { return Err(Fault::Overflow); };
+        if gate::forward(g) != gate::forward(prior) { detected = true; }
+        gates.push(g);
+        roles.push(r);
+    }
+    let mut flush = Vec::new();
+    let mut send = Vec::new();
+    let mut clocks = Vec::new();
+    for i in 0..ports.len() {
+        if i >= ports.len() || i >= observed.len() || i >= s.gates.len() ||
+            i >= gates.len() || i >= roles.len() { return Err(Fault::Invalid); }
+        let p = ports[i];
+        let g = gates[i];
+        let r = roles[i];
+        let mut c = observed[i];
+        let notify = detected || (incoming != 0 && incoming != p.id);
+        flush.push(notify || (gate::learn(s.gates[i]) && !gate::learn(g)));
+        if r != 1 && r != 2 { c.tc_until = 0; }
+        else if notify && c.tc_until == 0 {
+            let Some(stop) = deadline(now, 1024) else { return Err(Fault::Overflow); };
+            c.tc_until = stop;
+        }
+        clocks.push(c);
+        if g.phase == 0 { continue; }
+        let tc = if c.tc_until != 0 { 1u8 } else { 0u8 };
+        if sync && p.id == v.local {
+            let Some(mut reply) = e.wire else { return Err(Fault::Invalid); };
+            reply.flags = 120 | tc;
+            send.push(Transmission { port: p.id, payload: rstbpdu::encode(reply) });
+        } else if tx_age < 5120 && (periodic || reset || (e.enable && p.id == e.target)) {
+            let b = local(s.bridge, v, p.id, tx_age, flags(r, g.phase) | tc);
+            send.push(Transmission { port: p.id, payload: rstbpdu::encode(b) });
+        }
+    }
+    let next = State { bridge: s.bridge, ports, gates, clocks, started: true, now, hello_at };
+    let actions = Actions { root: v.root, cost: v.cost, root_port: v.local, roles, send };
+    Ok((next, Output { actions, flush }))
+}
+
+pub fn step(state: State, event: Event<'_>) -> (State, Result<Output, Fault>)
+    ensures { state.now ≤ result.0.now }
+    ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
+{
+    let Some(e) = input(event) else { return (state, Err(Fault::Invalid)); };
+    match apply(&state, e) {
+        Err(err) => (state, Err(err)),
+        Ok((next, out)) => (next, Ok(out)),
+    }
+}

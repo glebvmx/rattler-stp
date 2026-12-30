@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "rstime",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//:stp",
+        "//codec:bpdu",
+        "//election:election",
+        "//gate:gate",
+        "//rapid:rapid",
+        "//rstbpdu:rstbpdu",
+        "//timers:timers",
+        "@rattle//library/std",
+    ],
+)

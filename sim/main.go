@@ -68,8 +68,8 @@ func run(d *driver, name, replay string, budget, count int, seed uint64) error {
 }
 
 func main() {
-	mode := flag.String("mode", "static", "static, timed, fsm, topology, faults or rstp")
-	name := flag.String("case", "", "pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup, topology link-cut, root-loss and tcn-retry, faults drop, duplicate, delay, reorder, restart, partition and mixed")
+	mode := flag.String("mode", "static", "static, timed, fsm, topology, faults, rstp or rstp-timed")
+	name := flag.String("case", "", "pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup, topology link-cut, root-loss and tcn-retry, faults drop, duplicate, delay, reorder, restart, partition and mixed, rstp-timed single-link, root-loss, delayed and lost-hellos")
 	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN (delivery), tick@tN (timer), tick@dN/tick@uN (link down/up), or JSON trace path in faults mode")
 	save := flag.String("save", "", "write one fault plan to a new JSON file")
 	budget := flag.Int("budget", 100000, "maximum number of BFS states per topology")
@@ -88,6 +88,12 @@ func main() {
 		d, err = openDriver()
 		if err == nil {
 			switch *mode {
+			case "rstp-timed":
+				if *replay != "" {
+					err = fmt.Errorf("rstp-timed uses -case or -seed for replay")
+				} else {
+					err = runLive(d, *name, *budget, *count, *seed)
+				}
 			case "rstp":
 				err = runRapid(d, *name, *replay, *budget, *count, *seed)
 			case "static":

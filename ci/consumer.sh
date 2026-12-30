@@ -15,7 +15,7 @@ exec 9>"$work/verify.lock"
 flock -n 9
 check_inputs
 snapshot=$(mktemp -d "$work/consumer-$digest.XXXXXXXX")
-archive="$snapshot/rattler-stp-0.7.0.tar.gz"
+archive="$snapshot/rattler-stp-0.8.0.tar.gz"
 cp -- "$original" "$archive"
 chmod 400 "$archive"
 test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
@@ -28,12 +28,13 @@ test "$(git get-tar-commit-id < "$snapshot/source.tar")" = "$EXPECTED_SHA"
     pin=$(awk '$2 == "driver/driver.verdict" {print $1}' "$root/ci/proofs.sha256")
     test "$(sha256sum < "$STP_DRIVER" | cut -d' ' -f1)" = "$pin"
     cd "$snapshot"
-    tar -xf source.tar rattler-stp-0.7.0/go.mod rattler-stp-0.7.0/sim
-    cd rattler-stp-0.7.0
-    go test -count=1 -run "^(TestAccounts|TestRapidDriver)$" -v ./sim
+    tar -xf source.tar rattler-stp-0.8.0/go.mod rattler-stp-0.8.0/sim
+    cd rattler-stp-0.8.0
+    go test -count=1 -run "^(TestAccounts|TestRapidDriver|TestLiveDriver)$" -v ./sim
     go run ./sim -case triangle
     go run ./sim -mode rstp -case pair -replay 1,0,1
     go run ./sim -mode rstp -case triangle
+    go run ./sim -mode rstp-timed -case root-loss
     go run ./sim -mode faults -case mixed -save "$snapshot/mixed.json" >"$snapshot/first"
     go run ./sim -mode faults -replay "$snapshot/mixed.json" >"$snapshot/second"
     grep -q '^faults mixed .* replay=ok sha256=' "$snapshot/first"
@@ -52,17 +53,17 @@ cd "$client"
 cat >MODULE.bazel <<END
 module(name = "bridge_client")
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattler_stp", version = "0.7.0")
+bazel_dep(name = "rattler_stp", version = "0.8.0")
 archive_override(
     module_name = "rattler_stp",
     urls = ["file://$archive"],
     integrity = "sha256-$integrity",
-    strip_prefix = "rattler-stp-0.7.0",
+    strip_prefix = "rattler-stp-0.8.0",
 )
 END
 cat >BUILD.bazel <<'END'
 load("@rattle//bazel:rules.bzl", "rattle_binary")
-rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattler_stp//rapid:rapid", "@rattler_stp//rstbpdu:rstbpdu", "@rattler_stp//convergence:convergence", "@rattler_stp//timed:timed", "@rattler_stp//timers:timers", "@rattler_stp//gate:gate", "@rattler_stp//change:change", "@rattler_stp//fdb:fdb", "@rattle//library/std"])
+rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattler_stp//rapid:rapid", "@rattler_stp//rstime:rstime", "@rattler_stp//rstbpdu:rstbpdu", "@rattler_stp//convergence:convergence", "@rattler_stp//timed:timed", "@rattler_stp//timers:timers", "@rattler_stp//gate:gate", "@rattler_stp//change:change", "@rattler_stp//fdb:fdb", "@rattle//library/std"])
 END
 cat >src/main.rt <<'END'
 #![total]
@@ -71,6 +72,7 @@ fn main() -> u8
 {
     if rapid::fast(2, 2, false, false) { return 16; }
     if !rapid::fast(2, 2, false, true) { return 17; }
+    if rstime::fresh(42, 42, 1, 1) { return 19; }
     if rstbpdu::decode(&[0; 35]).is_some() { return 18; }
     if !convergence::accounts(1, 0, 0, 4294967295, 1, 255, 255) { return 14; }
     if convergence::accounts(1, 1, 1, 1, 1, 1, 1) { return 15; }

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. A peer remains fresh on its expiry tick.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    if rstime::fresh(1536, 1536, 2, 2) { 1 } else { 0 }
+}

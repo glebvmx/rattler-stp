@@ -28,11 +28,11 @@ build() {
         build --override_module="rattle=$tools/rattle" --repository_cache="$work/repository-cache" \
         --repository_disable_download --jobs=1 --color=no --curses=no --show_progress_rate_limit=30 "$@" 9>&-
 }
-build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //fdb:fdb //change:change //convergence:convergence //rstbpdu:rstbpdu //rapid:rapid //driver:driver
+build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //fdb:fdb //change:change //convergence:convergence //rstbpdu:rstbpdu //rapid:rapid //rstime:rstime //driver:driver
 cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
 (
     cd bazel-bin
-    for crate in codec/bpdu election/election stp timers/timers gate/gate timed/timed fdb/fdb change/change convergence/convergence rstbpdu/rstbpdu rapid/rapid; do
+    for crate in codec/bpdu election/election stp timers/timers gate/gate timed/timed fdb/fdb change/change convergence/convergence rstbpdu/rstbpdu rapid/rapid rstime/rstime; do
         for ext in contracts theorem typing; do
             test -s "$crate.$ext"
             sha256sum "$crate.$ext"
@@ -46,7 +46,7 @@ cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
     sha256sum driver/driver.theorem driver/driver.verdict
 ) > "$out/proofs.sha256"
 cmp ci/proofs.sha256 "$out/proofs.sha256"
-for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate bad_tcn bad_fdb bad_progress bad_rapid; do
+for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate bad_tcn bad_fdb bad_progress bad_rapid bad_lease; do
     log="$out/$name.log"
     if build "//tests/$name:$name" >"$log" 2>&1; then
         echo "False postcondition accepted in $name" >&2
@@ -66,7 +66,7 @@ grep -qx "random cases=1000 first_seed=1 deliveries=158592 replay=ok" "$out/test
 for t in Accounts ProgressSnapshot ProgressPotential ProgressDelivery ChangeWire ChangeChecks ChangeSchedule ChangeDriver ChangeNetworks TimedWire TimedSchedule TimedDriver TimedNetworks FSMWire FSMOracle FSMDriver FSMNetworks; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done
-for t in RapidWire RapidSafety RapidDriver RapidNetworks; do
+for t in RapidWire RapidSafety RapidDriver RapidNetworks LiveWire LiveScheduling LiveSafety LiveNetworks LiveDriver; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done
 for t in codec versions handshake sync stale fallback roles invalid overflow; do
@@ -79,6 +79,17 @@ for name in pair parallel triangle; do
     grep -q "^rstp $name states=.* transitions=.* terminals=.* replay=ok$" "$out/tests.log"
 done
 grep -qx "rstp random cases=1000 first_seed=1 deliveries=215698 replay=ok" "$out/tests.log"
+for t in handshake age epoch overflow; do
+    grep -q -- "--- PASS: TestLiveDriver/$t " "$out/tests.log"
+done
+for t in budget incarnation campaign; do
+    grep -q -- "--- PASS: TestLiveNetworks/$t " "$out/tests.log"
+done
+grep -qx "rstp-timed pair horizon=1152 states=17 transitions=19 terminals=1 max_depth=13 replay=ok" "$out/tests.log"
+for name in pair parallel triangle ring diamond redundant isolated single-link root-loss delayed lost-hellos; do
+    grep -q "^rstp-timed $name until=.* replay=ok$" "$out/tests.log"
+done
+grep -qx "rstp-timed random cases=1000 first_seed=1 events=829171 replay=ok" "$out/tests.log"
 for t in hold suppressed retry reclassify late_ack new_sender root_change fdb capacity invalid overflow; do
     grep -q -- "--- PASS: TestChangeDriver/$t " "$out/tests.log"
 done

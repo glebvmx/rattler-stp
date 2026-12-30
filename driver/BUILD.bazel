@@ -10,6 +10,7 @@ rattle_binary(
         "//fdb:fdb",
         "//gate:gate",
         "//rapid:rapid",
+        "//rstime:rstime",
         "//rstbpdu:rstbpdu",
         "//timed:timed",
         "@rattle//library/std",

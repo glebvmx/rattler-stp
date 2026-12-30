@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestLiveScheduling(t *testing.T) {
+	f := examples()[0]
+	s := liveNetwork{fixture: f, nodes: make([]liveBridge, 2), queues: make([][]liveArrival, 2), down: []bool{false}}
+	for i, b := range f.g.initial {
+		s.nodes[i] = liveBridge{
+			rapidBridge: rapidBridge{bridge: b, started: true, gates: []portGate{{phase: blocking}}},
+			helloAt:     helloTicks, deadline: helloTicks, clocks: []livePort{{epoch: uint64(2 * i)}},
+		}
+	}
+	var tx rapidAction
+	tx.port = f.g.initial[0].ports[0].id
+	copy(tx.data[:], initialFrame[:])
+	tx.data[2], tx.data[3], tx.data[4] = 2, 2, 14
+	s.queues[0] = []liveArrival{{at: helloTicks, epoch: 2}}
+	s.queues[1] = []liveArrival{{at: helloTicks}}
+	if err := s.send(0, []rapidAction{tx}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.queues[0][1]; got != (liveArrival{helloTicks, 2, tx.data}) {
+		t.Fatalf("FIFO order or captured receiving epoch changed: %+v", got)
+	}
+	if len(s.choices(helloTicks-1)) != 0 {
+		t.Fatal("advanced past horizon")
+	}
+	for i := range s.nodes {
+		if got := s.choices(helloTicks); !slices.Equal(got, []scheduled{{helloTicks, advance, i}}) {
+			t.Fatalf("deadline %d lost priority: %v", i, got)
+		}
+		s.nodes[i].deadline += helloTicks
+	}
+	if got := s.choices(helloTicks); !slices.Equal(got, []scheduled{{helloTicks, receive, 0}, {helloTicks, receive, 1}}) {
+		t.Fatalf("expected both FIFO heads: %v", got)
+	}
+	key := s.key()
+	for _, edit := range []func(){
+		func() { s.now++ },
+		func() { s.nodes[1].clocks[0].tcUntil++ },
+		func() { s.nodes[1].clocks[0].flush = true },
+		func() { s.nodes[1].clocks[0].epoch++ },
+		func() { s.queues[0][1].epoch++ },
+		func() { s.queues[0][1].at++ },
+		func() { s.queues[0][1].data[35]++ },
+	} {
+		edit()
+		if key == s.key() {
+			t.Fatal("key missed a state or queue mutation")
+		}
+		key = s.key()
+	}
+	if err := s.fire(nil, scheduled{helloTicks, receive, 0}); err == nil || !strings.Contains(err.Error(), "undiscarded") {
+		t.Fatalf("stale receive survived the queue invariant: %v", err)
+	}
+}
+
+func TestLiveSafety(t *testing.T) {
+	f := examples()[1] // crossed parallel links
+	s := liveNetwork{fixture: f, nodes: make([]liveBridge, 2), down: []bool{false, false}}
+	open := portGate{phase: forwarding, learn: true, forward: true}
+	for i, b := range f.g.initial {
+		s.nodes[i].rapidBridge = rapidBridge{bridge: b, started: true, gates: []portGate{open, open}}
+	}
+	if err := s.safe(); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("missed transient forwarding cycle: %v", err)
+	}
+	s.down[1] = true
+	if err := s.safe(); err != nil {
+		t.Fatal(err)
+	}
+	s.down[1] = false
+	s.nodes[1].gates[0] = portGate{phase: blocking}
+	if err := s.safe(); err != nil {
+		t.Fatal(err)
+	}
+	if runLive(nil, "missing", 1, 0, 1) == nil || runLive(nil, "", 1, 2, math.MaxUint64) == nil ||
+		runLive(nil, "", 1, -1, 0) == nil {
+		t.Fatal("accepted an unknown case, a wrapping seed range or a negative count")
+	}
+}
+
+func TestLiveNetworks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration requires STP_DRIVER")
+	}
+	d, err := openDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := d.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	pair := examples()[0]
+	t.Run("budget", func(t *testing.T) {
+		_, err := searchLive(d, pair, 1)
+		if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), "1@c0") {
+			t.Fatalf("expected incomplete search with witness, got %v", err)
+		}
+	})
+	t.Run("incarnation", func(t *testing.T) {
+		s, err := bootLive(d, pair, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.until(d, helloTicks); err != nil {
+			t.Fatal(err)
+		}
+		for ch, q := range s.queues {
+			if len(q) != 1 || q[0].epoch != 0 {
+				t.Fatalf("missing in-flight Hello on channel %d", ch)
+			}
+		}
+		if err := s.link(d, 0, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.settled(); err != nil {
+			t.Fatalf("expected two isolated roots on the cut: %v", err)
+		}
+		if err := s.link(d, 0, false); err != nil {
+			t.Fatal(err)
+		}
+		for ch, q := range s.queues {
+			if len(q) != 1 || q[0].epoch != 2 {
+				t.Fatalf("expected only the new advertisement on channel %d: %+v", ch, q)
+			}
+		}
+		if err := s.checkpoint(d, liveInitial); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("campaign", func(t *testing.T) {
+		if err := runLive(d, "", 100000, 1000, 1); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

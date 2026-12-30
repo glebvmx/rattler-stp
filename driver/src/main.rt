@@ -404,6 +404,65 @@ fn rapid_request(mut input: &[u8], now: u64, ingress: u16) -> Option<Vec<u8>> {
     }
 }
 
+// Kind 10 extends the rapid snapshot with the bridge Hello clock and
+// per-port expiry, link epoch and topology change deadline. The epoch on
+// Receive is ingress metadata and never becomes part of the BPDU.
+fn live_state(input: &mut &[u8]) -> Option<rstime::State> {
+    let rapid::State { bridge, ports, gates, started, now } = rapid_state(input)?;
+    let hello_at = wide(input)?;
+    let mut clocks = Vec::new();
+    for _p in &ports {
+        let expires = wide(input)?;
+        let epoch = wide(input)?;
+        let tc_until = wide(input)?;
+        clocks.push(rstime::Clock { expires, epoch, tc_until });
+    }
+    Some(rstime::State { bridge, ports, gates, clocks, started, now, hello_at })
+}
+
+fn live_response(state: rstime::State, result: &rstime::Output) -> Option<Vec<u8>> {
+    let deadline = rstime::due(&state);
+    let rstime::State { bridge, ports, gates, clocks, started, now, hello_at } = state;
+    if clocks.len() != ports.len() || result.flush.len() != ports.len() { return None; }
+    let base = rapid::State { bridge, ports, gates, started, now };
+    let mut out = rapid_response(&base, &result.actions)?;
+    out.extend_from_slice(&hello_at.to_be_bytes());
+    out.extend_from_slice(&deadline.to_be_bytes());
+    for i in 0..clocks.len() {
+        if i >= clocks.len() || i >= result.flush.len() { return None; }
+        let clock = clocks[i];
+        out.extend_from_slice(&clock.expires.to_be_bytes());
+        out.extend_from_slice(&clock.epoch.to_be_bytes());
+        out.extend_from_slice(&clock.tc_until.to_be_bytes());
+        out.push(if result.flush[i] { 1 } else { 0 });
+    }
+    Some(out)
+}
+
+fn live_request(mut input: &[u8], now: u64, ingress: u16) -> Option<Vec<u8>> {
+    let state = live_state(&mut input)?;
+    let kind = byte(&mut input)?;
+    if kind != 1 && input.len() != 0 { return None; }
+    if (kind == 0 || kind == 3) != (ingress == 0) { return None; }
+    let event = match kind {
+        0 => rstime::Event::Start(now),
+        1 => {
+            let epoch = wide(&mut input)?;
+            rstime::Event::Receive(now, ingress, epoch, input)
+        }
+        3 => rstime::Event::Advance(now),
+        4 => rstime::Event::Disable(now, ingress),
+        5 => rstime::Event::Enable(now, ingress),
+        _ => return None,
+    };
+    let (next, result) = rstime::step(state, event);
+    match result {
+        Ok(output) => live_response(next, &output),
+        Err(Fault::Invalid) => None,
+        Err(Fault::Overflow) => Some(vec![2u8]),
+    }
+}
+
 fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
     let s = state(&mut input)?;
     if mode == 0x40000000 { return change_request(s, input); }
@@ -431,6 +490,10 @@ fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
         9 => {
             if s.bridge != 0 || s.ports.len() != 0 { return None; }
             return rapid_request(input, now, ingress);
+        }
+        10 => {
+            if s.bridge != 0 || s.ports.len() != 0 { return None; }
+            return live_request(input, now, ingress);
         }
         _ => return None,
     };
