@@ -332,6 +332,45 @@ There is no automatic protocol migration, shared-media or edge handling,
 periodic refresh, expiry, link repair, TC propagation or FDB handling in
 rapid mode. The timed, topology and fault exercises use classic STP.
 
+## Timed RSTP recovery
+
+[`rstime::step`](rstime/src/lib.rt) handles each event atomically. Time uses
+1/256 s ticks. Serve the earliest nonzero Hello, lifetime, gate or TC deadline
+by Advance before other events at that tick. Receive, Disable and Enable
+target one local port. An error leaves state unchanged.
+
+* Start schedules Hello every 512 ticks. Every enabled port advertises its
+  role, including Root and Alternate as explicit heartbeats in this profile.
+  A Designated advertisement replaces the previous one even if worse.
+  Other roles withdraw the peer candidate. A matching Agreement echoes the
+  proposed vector. A different echo cannot extend a lifetime.
+* A valid observation lasts for the lesser of three Hello intervals and
+  Max Age minus received Message Age. The endpoint closes on expiry.
+  An endpoint with no live peer stays Discarding even after two Forward
+  Delays. Relays add 256 ticks per hop and suppress a saturated age.
+  This model accounts for hops, without estimating time in transit.
+* A root, cost or root-port change restarts the gates. A selected Proposal
+  synchronizes the other ports before returning Agreement. A waiting
+  Designated port can open on a matching echo. Otherwise a live eligible
+  port waits twice for 3840 ticks. A physical cut clears both directed
+  queues. Disable and Enable each advance the local generation. The
+  receiver checks the generation captured on enqueue, outside the BPDU.
+  FIFO, trusted point-to-point peers and discarding in-flight frames on
+  link change are assumptions. A repeated identical vector within the
+  same generation has no unique proposal identifier.
+* A forwarding change requests a conservative dynamic flush on all ports.
+  TC on a Root or Designated port requests flush on the others. Loss of
+  learning also flushes that port. Eligible notified ports set TC on
+  outbound frames for 1024 ticks, without extending an active window.
+  Flush is an action for the caller. No live MAC table is attached.
+
+Driver kind 10 adds a Hello u64 and one triple of u64 expiry, generation
+and TC end per port to the kind 9 snapshot before the event. Receive
+prefixes 36 payload bytes with the receiving generation. The response
+appends Hello and earliest deadline as u64, then each triple and a flush
+byte. Zero denotes an unarmed clock. This interface expects snapshots
+returned by the same profile. It does not authenticate caller state.
+
 ## Simulator boundary
 
 The Go caller keeps a [driver](driver/src/main.rt) process open for a run. It

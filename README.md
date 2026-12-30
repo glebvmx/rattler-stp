@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
-**v0.7.0** adds a [point-to-point RSTP experiment](#rapid-spanning-tree).
+**v0.8.0** adds [timed RSTP recovery](#timed-rstp-recovery).
 Classic STP remains the default.
 
 Which of two equal-cost links should a bridge use to reach the root? In the
@@ -53,11 +53,28 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use the matching v0.7.0 driver for all modes.
+Use the matching v0.8.0 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget
 returns a failure with a replay prefix.
+
+## Timed RSTP recovery
+
+```sh
+go run ./sim -mode rstp-timed -case root-loss
+go run ./sim -mode rstp-timed -case lost-hellos
+go run ./sim -mode rstp-timed -case delayed
+go run ./sim -mode rstp-timed -random 1 -seed 42
+```
+
+The root-loss case disconnects the root of a triangle with frames in
+flight. Each component elects a root. After repair the simulator checks
+one connected forwarding tree. The delayed case holds initial traffic
+past both Forward Delays. Ports stay closed until a peer is heard.
+The [timed profile](DESIGN.md#timed-rstp-recovery) adds periodic Hello,
+expiry, link generations and TC flush requests. It assumes homogeneous
+point-to-point links. [Evidence and limits](PROOFS.md#timed-rstp-recovery).
 
 ## Rapid Spanning Tree
 

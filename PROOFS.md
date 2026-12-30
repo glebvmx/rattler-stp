@@ -9,9 +9,9 @@ conformance or general convergence.
 ## Reference measurements
 
 The stand uses control A. It checks the contracts, theorem and typing files
-of eleven libraries and the theorem and verdict of the program against
-[35 digests](ci/proofs.sha256). The first 27 library digests match the
-[static convergence release](https://github.com/glebvmx/rattler-stp/blob/v0.6.0/ci/proofs.sha256).
+of twelve libraries and the theorem and verdict of the program against
+[38 digests](ci/proofs.sha256). The first 33 library digests match the
+[RSTP cold-start release](https://github.com/glebvmx/rattler-stp/blob/v0.7.0/ci/proofs.sha256).
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -83,6 +83,35 @@ one tick after restart. It checks that both saved traces reproduce the
 same failed checkpoint, that three faults reduce to the single restart
 and that the undisturbed run succeeds. A prematurely chosen observation
 can fail even with correct protocol behavior.
+
+## Timed RSTP recovery
+
+**AnTT.** The [local lemmas](rstime/proofs/Safety.antt) bound every successful
+expiry by both three Hellos and the remaining Max Age. A different generation
+fails freshness. A disabled or expired gate cannot forward, even with a
+matching echo. Contracts connect expiry, freshness and gate control to
+[executable functions](rstime/src/lib.rt). The public step checks clock
+monotonicity and unchanged state on error. These claims do not establish
+network convergence, correct scheduling, global TC propagation or absence
+of transient loops.
+
+**Bounded exploration.** The [pair search](sim/rstime_network.go) reaches
+17 states over 19 transitions through tick 1152, one horizon state and
+maximum depth 13. Links are fixed with unit latency. Timers take priority
+in bridge order and all simultaneous FIFO delivery choices are explored.
+The key includes clocks, port generations and queued bytes. The horizon
+does not imply quiescence.
+
+**Tests.** Seven fixed topologies, a triangle with delivery held through
+tick 7681, one-way Hello loss, one cable cut and isolation of the root
+exercise explicit clocks. PCG(seed, 8) seeds 1–1000 cover rings of two
+to five bridges with one startup drop, FIFO jitter, random delivery ties,
+a cut at tick 12288 and repair at 25728. The reference run processes
+829,171 events before counting replays. Each transition is repeated from
+the same input. The simulator checks for a forwarding cycle at every step
+and compares the forest at checkpoints with the component oracle, including
+tick 41088 after repair. This sample excludes arbitrary reordering and
+persistent loss.
 
 ## Rapid Spanning Tree
 
@@ -410,7 +439,7 @@ age-suppressed replies, port role changes, coincident expirations, a
 full table, MAC moves and overflow. An [independent Go map](sim/change.go)
 checks the returned sorted entries against each observation and both age limits.
 
-There are eleven negative controls. Seven make deliberately false claims
+There are twelve negative controls. Seven make deliberately false claims
 about cost, tie-breaking, byte order, deadline overflow, the Max Age
 boundary, a stale winner and early forwarding. The two topology controls
 claim that TCA leaves a retry armed and that an entry is live at its exact
@@ -418,6 +447,7 @@ expiry tick. The [static progress control](tests/bad_progress/src/main.rt)
 claims a bridge can replace a delivered frame without improving its rank.
 The [rapid control](tests/bad_rapid/src/main.rt) claims a waiting
 Designated port can take the fast path without a matching echo.
+The [lease control](tests/bad_lease/src/main.rt) claims a peer is fresh at expiry.
 Each must fail at its own postcondition.
 
 ## Verification

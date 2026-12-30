@@ -20,8 +20,9 @@ transient forwarding safety and convergence with timers or faults remain open.
 The [RSTP experiment](DESIGN.md#rapid-spanning-tree) in v0.7.0 adds version 2
 frames, explicit roles, synchronization and Proposal/Agreement for a reliable
 point-to-point cold start. Classic STP remains a separate tested mode.
-Mixed-version migration, rapid ageing, repeated Hello messages, topology
-changes and recovery require further RSTP work.
+The [timed RSTP model](DESIGN.md#timed-rstp-recovery) in v0.8.0 adds periodic
+Hello, expiry, fail-closed ports, TC flush requests, link cuts and repair.
+Mixed-version migration, edge handling and proofs for timed recovery remain open.
 
 ## Next milestone
 
