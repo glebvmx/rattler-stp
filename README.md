@@ -75,6 +75,9 @@ past both Forward Delays. Ports stay closed until a peer is heard.
 The [timed profile](DESIGN.md#timed-rstp-recovery) adds periodic Hello,
 expiry, link generations and TC flush requests. It assumes homogeneous
 point-to-point links. [Evidence and limits](PROOFS.md#timed-rstp-recovery).
+Limit stable paths to 17 links from the root. The gap between arrivals must
+be strictly less than `min(1536, 5120 - Message Age)` ticks. At depth 18
+a 512-tick Hello interval already reaches the expiry boundary.
 
 ## Rapid Spanning Tree
 

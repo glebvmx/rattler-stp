@@ -107,11 +107,13 @@ tick 7681, one-way Hello loss, one cable cut and isolation of the root
 exercise explicit clocks. PCG(seed, 8) seeds 1–1000 cover rings of two
 to five bridges with one startup drop, FIFO jitter, random delivery ties,
 a cut at tick 12288 and repair at 25728. The reference run processes
-829,171 events before counting replays. Each transition is repeated from
+829,494 events before counting replays. Each transition is repeated from
 the same input. The simulator checks for a forwarding cycle at every step
 and compares the forest at checkpoints with the component oracle, including
 tick 41088 after repair. This sample excludes arbitrary reordering and
 persistent loss.
+Regressions cover a second cut late in the TC window, a stable depth-17
+chain and the loss of forwarding at the depth-18 expiry boundary.
 
 ## Rapid Spanning Tree
 

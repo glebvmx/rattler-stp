@@ -361,8 +361,14 @@ target one local port. An error leaves state unchanged.
 * A forwarding change requests a conservative dynamic flush on all ports.
   TC on a Root or Designated port requests flush on the others. Loss of
   learning also flushes that port. Eligible notified ports set TC on
-  outbound frames for 1024 ticks, without extending an active window.
+  outbound frames for 1024 ticks. Each new notification restarts the window.
   Flush is an action for the caller. No live MAC table is attached.
+
+The supported stable depth is at most 17 links from the root. Consecutive
+arrivals must be strictly less than the receive lifetime apart, including
+jitter. A depth-18 Root heartbeat carries age 4608 and lives for only 512
+ticks. At equal deadlines expiry precedes the next Hello and closes the
+Designated gate even on a lossless chain.
 
 Driver kind 10 adds a Hello u64 and one triple of u64 expiry, generation
 and TC end per port to the kind 9 snapshot before the event. Receive

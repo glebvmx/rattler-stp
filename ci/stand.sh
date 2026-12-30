@@ -82,14 +82,14 @@ grep -qx "rstp random cases=1000 first_seed=1 deliveries=215698 replay=ok" "$out
 for t in handshake age epoch overflow; do
     grep -q -- "--- PASS: TestLiveDriver/$t " "$out/tests.log"
 done
-for t in budget incarnation campaign; do
+for t in depth repeatedTC budget incarnation campaign; do
     grep -q -- "--- PASS: TestLiveNetworks/$t " "$out/tests.log"
 done
 grep -qx "rstp-timed pair horizon=1152 states=17 transitions=19 terminals=1 max_depth=13 replay=ok" "$out/tests.log"
 for name in pair parallel triangle ring diamond redundant isolated single-link root-loss delayed lost-hellos; do
     grep -q "^rstp-timed $name until=.* replay=ok$" "$out/tests.log"
 done
-grep -qx "rstp-timed random cases=1000 first_seed=1 events=829171 replay=ok" "$out/tests.log"
+grep -qx "rstp-timed random cases=1000 first_seed=1 events=829494 replay=ok" "$out/tests.log"
 for t in hold suppressed retry reclassify late_ack new_sender root_change fdb capacity invalid overflow; do
     grep -q -- "--- PASS: TestChangeDriver/$t " "$out/tests.log"
 done

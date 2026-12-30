@@ -102,6 +102,79 @@ func TestLiveNetworks(t *testing.T) {
 		}
 	})
 	pair := examples()[0]
+	t.Run("depth", func(t *testing.T) {
+		for _, depth := range []int{17, 18} {
+			g := newTopology(depth + 1)
+			for i := range depth {
+				g.connect(i, i+1, 1, 1)
+			}
+			s, err := bootLive(d, fixture{"chain", g}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const before = 24 * helloTicks
+			if err := s.until(d, before); err != nil {
+				t.Fatal(err)
+			}
+			port := s.nodes[depth-1].clocks[1]
+			if port.expires != before+1+uint64(18-depth)*256 {
+				t.Fatalf("depth %d expiry %+v", depth, port)
+			}
+			if err := s.until(d, before+1); err != nil {
+				t.Fatal(err)
+			}
+			gate := s.nodes[depth-1].gates[1]
+			if depth == 17 {
+				if !gate.forward {
+					t.Fatal("lost the live child", gate)
+				}
+				if err := s.settled(); err != nil {
+					t.Fatal(err)
+				}
+			} else if gate.phase != listening {
+				t.Fatalf("expected expiry before the next Hello at depth 18, got %+v", gate)
+			}
+		}
+	})
+	t.Run("repeatedTC", func(t *testing.T) {
+		g := newTopology(5)
+		g.connect(0, 1, 1, 1)
+		g.connect(0, 4, 1, 1)
+		g.connect(1, 2, 1, 1)
+		g.connect(1, 3, 1, 1)
+		s, err := bootLive(d, fixture{"fork", g}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.checkpoint(d, 12416); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.link(d, 2, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.checkpoint(d, 13376); err != nil {
+			t.Fatal(err)
+		}
+		// No more Hello transmissions before the first window ends at 13440.
+		if err := s.link(d, 3, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.nodes[1].clocks[0].tcUntil; got != 14400 {
+			t.Fatalf("second change lost, deadline %d", got)
+		}
+		if err := s.until(d, 13824); err != nil {
+			t.Fatal(err)
+		}
+		if len(s.queues[1]) != 1 || s.queues[1][0].data[4]&1 == 0 {
+			t.Fatal("second TC missing")
+		}
+		if err := s.fire(d, scheduled{13825, receive, 1}); err != nil {
+			t.Fatal(err)
+		}
+		if !s.nodes[0].clocks[1].flush {
+			t.Fatal("root did not flush the other branch")
+		}
+	})
 	t.Run("budget", func(t *testing.T) {
 		_, err := searchLive(d, pair, 1)
 		if err == nil || !strings.Contains(err.Error(), "budget") || !strings.Contains(err.Error(), "1@c0") {

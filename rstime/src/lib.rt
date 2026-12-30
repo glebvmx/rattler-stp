@@ -299,7 +299,7 @@ fn apply(s: &State, e: Input) -> Result<(State, Output), Fault>
         let notify = detected || (incoming != 0 && incoming != p.id);
         flush.push(notify || (gate::learn(s.gates[i]) && !gate::learn(g)));
         if r != 1 && r != 2 { c.tc_until = 0; }
-        else if notify && c.tc_until == 0 {
+        else if notify {
             let Some(stop) = deadline(now, 1024) else { return Err(Fault::Overflow); };
             c.tc_until = stop;
         }
