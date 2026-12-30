@@ -216,7 +216,7 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
         prior.local != out.actions.root_port;
     for i in 0..n {
         if i >= modes.len() || i >= s.live.gates.len() || i >= live.gates.len() || i >= out.actions.roles.len() ||
-            i >= live.clocks.len() || i >= out.flush.len() { return Err(Fault::Invalid); }
+            i >= live.clocks.len() || i >= s.live.clocks.len() || i >= out.flush.len() { return Err(Fault::Invalid); }
         if modes[i].edge && live.gates[i].phase != 0 {
             let Some(end) = timers::deadline(now, 1536) else { return Err(Fault::Overflow); };
             let c = live.clocks[i];
@@ -224,7 +224,10 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
             live.gates[i] = Gate { phase: 4, since: 0, due: 0 };
         }
         if gate::learn(s.live.gates[i]) && !gate::learn(live.gates[i]) { out.flush[i] = true; }
-        if changed || out.actions.roles[i] != 2 || live.gates[i].phase == 4 {
+        // Invalidate before wire records actual transmissions. A probe can
+        // change the epoch even when Max Age suppresses the replacement.
+        if changed || live.clocks[i].epoch != s.live.clocks[i].epoch ||
+            out.actions.roles[i] != 2 || live.gates[i].phase == 4 {
             let mut m = modes[i];
             m.proposed = false;
             modes[i] = m;

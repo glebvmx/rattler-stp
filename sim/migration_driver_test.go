@@ -107,6 +107,43 @@ func TestMixedDriver(t *testing.T) {
 		b, _ = step(t, b, event{kind: advance, now: 769}, 0)
 		reject(t, b, event{receive, 770, p, f[:]}, 0, invalid)
 	})
+	t.Run("suppressedProbe", func(t *testing.T) {
+		const q = 0x8002
+		var b mixedBridge
+		b.bridge = examples()[2].g.initial[1]
+		b, _ = step(t, b, event{}, 0)
+		f := offer
+		f[4] = 12
+		b, tx := step(t, b, event{receive, 1, p, f[:]}, 0)
+		if len(tx) != 2 || tx[1].port != q || tx[1].data[4]&254 != 14 || !b.modes[1].proposed {
+			t.Fatal("missing first proposal", tx)
+		}
+		echo := tx[1].data
+		echo[4] = 120
+		be.PutUint16(f[27:], 4864)
+		b, _ = step(t, b, event{receive, 2, p, f[:]}, 0)
+		b, tx = step(t, b, event{mcheck, 3, q, nil}, 0)
+		if len(tx) != 0 || b.clocks[1].epoch != 2 || b.modes[1].proposed {
+			t.Fatal("suppressed proposal retained across mcheck", b, tx)
+		}
+		reject(t, b, event{receive, 4, q, echo}, 0, invalid)
+		b, _ = step(t, b, event{receive, 4, q, echo}, 2)
+		if b.gates[1].phase != blocking || b.clocks[1].expires != 0 {
+			t.Fatal("old echo opened new epoch", b)
+		}
+		be.PutUint16(f[27:], 0)
+		b, _ = step(t, b, event{receive, 5, p, f[:]}, 0)
+		b, tx = step(t, b, event{mcheck, 6, q, nil}, 0)
+		if len(tx) != 1 || tx[0].port != q || tx[0].data[4]&254 != 14 || b.clocks[1].epoch != 4 || !b.modes[1].proposed {
+			t.Fatal("failed to rearm on actual probe", b, tx)
+		}
+		echo = tx[0].data
+		echo[4] = 120
+		b, _ = step(t, b, event{receive, 7, q, echo}, 4)
+		if !b.gates[1].forward || b.modes[1].proposed {
+			t.Fatal("missing opening on valid echo", b)
+		}
+	})
 	t.Run("mcheck", func(t *testing.T) {
 		b, tx := step(t, classic, event{mcheck, 2, p, nil}, 0)
 		if b.modes[0] != (portMode{proposed: true}) || b.gates[0].phase != blocking || b.root != b.id || b.ports[0].present || b.clocks[0].epoch != 2 || len(tx) != 1 || tx[0].data[4]&254 != 14 {
