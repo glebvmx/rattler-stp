@@ -1,0 +1,58 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use Bool, Option, Some, None, true, false, ℕ, ◌≡◌, ◌≢◌, ◌+◌, ◌≤◌, ◌<◌
+from Rattle.bpdu.types use Bpdu
+from Rattle.gate.types use Gate
+from Rattle.gate.specs use stopped, learn, forward
+from Rattle.rapid.specs use role, same, agrees, transition, fast
+
+pub root-only : (local : ℕ) (ours : Bpdu) (best : Option Bpdu) →
+    role local ours best ≡ 1 → ours.port ≡ local
+root-only local ours None selected = grind_qf
+root-only local ours (Some b) selected = grind_qf
+
+pub echo : (a b : Bpdu) → same a b ≡ true →
+    (a.root ≡ b.root) × (a.cost ≡ b.cost) × (a.sender ≡ b.sender) × (a.port ≡ b.port)
+echo a b equal = (grind_qf, grind_qf, grind_qf, grind_qf)
+
+pub designated-fast : (phase : ℕ) (sync matched : Bool) →
+    fast 2 phase sync matched ≡ true → (matched ≡ true) × (sync ≡ false)
+designated-fast phase sync matched quick = (grind_qf, grind_qf)
+
+pub synchronized-root : (old : Gate) (matched : Bool) (now : ℕ) →
+    transition old 1 true matched now ≡ Some (stopped 4)
+synchronized-root old matched now = grind_qf
+
+-- Applies to every other port in a successful atomic sync snapshot.
+pub synchronized-other : (old next : Gate) (r now : ℕ) (matched : Bool) →
+    r ≢ 1 → transition old r true matched now ≡ Some next →
+    (learn next ≡ false) × (forward next ≡ false)
+synchronized-other old next r now matched other step = (grind_qf, grind_qf)
+
+pub sync-by-id : (local : ℕ) (ours : Bpdu) (best : Option Bpdu)
+    (old next : Gate) (now : ℕ) (matched : Bool) → ours.port ≢ local →
+    transition old (role local ours best) true matched now ≡ Some next →
+    (learn next ≡ false) × (forward next ≡ false)
+sync-by-id local ours best old next now matched other step =
+    synchronized-other old next (role local ours best) now matched
+        (λ root. other (root-only local ours best root)) step
+
+pub discard : (old : Gate) (r now : ℕ) (sync matched : Bool) →
+    r ≢ 1 → r ≢ 2 → transition old r sync matched now ≡ Some (stopped 1)
+discard old r now sync matched nonroot nondesignated = grind_qf
+
+-- Without a matching echo the only way to open a Designated port
+-- from a closed state is to finish the Learning interval.
+pub slow : (old next : Gate) (now : ℕ) (sync : Bool) →
+    transition old 2 sync false now ≡ Some next →
+    forward old ≡ false → forward next ≡ true →
+    (old.phase ≡ 3) × (old.since + 3840 ≤ now)
+slow old next now sync step closed open-port = (grind_qf, grind_qf)
+
+-- The current proposal identifies both the designated bridge and the port.
+-- The wire profile has no generation field for two identical proposals.
+pub early-echo : (ours b : Bpdu) (ingress : ℕ) (old next : Gate) (now : ℕ) →
+    transition old 2 false (agrees ours ingress (Some b)) now ≡ Some next →
+    forward old ≡ false → forward next ≡ true → now < old.since + 3840 →
+    (ours.port ≡ ingress) × (b.flags ≡ 120) × (same ours b ≡ true)
+early-echo ours b ingress old next now step closed open-port early =
+    (grind_qf, grind_qf, grind_qf)

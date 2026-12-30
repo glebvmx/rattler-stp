@@ -1,0 +1,35 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    Bool, Option, None, Some, cond, eqb, not, true, false, ℕ, ◌&&◌, ◌||◌
+from Rattle.bpdu.types use Bpdu
+from Rattle.stp.specs use designated
+from Rattle.gate.types use Gate
+from Rattle.gate.specs use advance
+pub from Rattle.gate.specs use stopped
+
+abbrev pub losing : Bpdu → Option Bpdu → ℕ
+losing ours None = 0
+losing ours (Some peer) = cond (eqb ours.sender peer.sender) 3 0
+
+abbrev pub role : ℕ → Bpdu → Option Bpdu → ℕ
+role local ours best = cond (eqb local ours.port) 1
+    (cond (designated ours best) 2 (losing ours best))
+
+abbrev pub same : Bpdu → Bpdu → Bool
+same a b = eqb a.root b.root && eqb a.cost b.cost &&
+    eqb a.sender b.sender && eqb a.port b.port
+
+abbrev pub agrees : Bpdu → ℕ → Option Bpdu → Bool
+agrees ours ingress None = false
+agrees ours ingress (Some b) =
+    eqb ours.port ingress && eqb b.flags 120 && same ours b
+
+abbrev pub fast : ℕ → ℕ → Bool → Bool → Bool
+fast r phase sync matched =
+    (eqb r 1 && sync) ||
+    (eqb r 2 && not sync && matched && (eqb phase 2 || eqb phase 3))
+
+abbrev pub transition : Gate → ℕ → Bool → Bool → ℕ → Option Gate
+transition old r sync matched now =
+    cond (fast r old.phase sync matched) (Some (stopped 4))
+        (advance (cond sync (stopped 1) old) true (eqb r 1 || eqb r 2) now 3840)

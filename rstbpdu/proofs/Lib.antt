@@ -1,0 +1,41 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, ℕ, ◌<◌, ◌^◌, ◌≡◌
+from Rattle.bpdu.types use Bpdu
+from Rattle.rstbpdu.specs use Valid, accept, decode, encode, fields
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from native.Bool use eqb-eq-false_iff, ltb-eq-true_iff
+from std.Path use ap, refl, ◌∙◌
+
+pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+
+word16 : (n : ℕ) → n < 2 ^ 16 → of_big_endian (big_endian 2 n) ≡ n
+word16 n fits = omega only fits
+
+word32 : (n : ℕ) → n < 2 ^ 32 → of_big_endian (big_endian 4 n) ≡ n
+word32 n fits = omega only fits
+
+word64 : (n : ℕ) → n < 2 ^ 64 → of_big_endian (big_endian 8 n) ≡ n
+word64 n fits = omega only fits
+
+-- Reducing the offsets against the encoded list selects each word.
+read_back : (b : Bpdu) → Valid b → fields (encode b) ≡ b
+read_back b ok = λ i. record {
+    root = word64 b.root ok.root i;
+    cost = word32 b.cost ok.cost i;
+    sender = word64 b.sender ok.sender i;
+    port = word16 b.port ok.port i;
+    flags = b.flags;
+    age = word16 b.age ok.age i;
+    max_age = word16 b.max_age ok.max_age i;
+    hello = word16 b.hello ok.hello i;
+    delay = word16 b.delay ok.delay i;
+}
+
+accepted : (b : Bpdu) → Valid b → accept b ≡ Some b
+accepted b ok = rw ((eqb-eq-false_iff _ _).1 ok.numbered, (ltb-eq-true_iff _ _).1 ok.fresh) refl
+
+pub roundtrip : (b : Bpdu) → Valid b → decode (encode b) ≡ Some b
+roundtrip b ok = ap accept (read_back b ok) ∙ accepted b ok

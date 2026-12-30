@@ -319,6 +319,91 @@ fn accounting(mut input: &[u8]) -> Option<Vec<u8>> {
     Some(vec![0u8, if ok { 1u8 } else { 0u8 }])
 }
 
+// Keep the rapid snapshot inside its own envelope. A retained proposal must
+// never pass through the classic decoder, which masks six of the flag bits.
+fn rapid_state(input: &mut &[u8]) -> Option<rapid::State> {
+    let bridge = wide(input)?;
+    let count = byte(input)?;
+    let started = flag(input)?;
+    let now = wide(input)?;
+    let mut ports = Vec::new();
+    let mut gates = Vec::new();
+    for _i in 0..count {
+        let id = short(input)?;
+        let cost = short(input)?;
+        let present = flag(input)?;
+        let frame = take(input, 36)?;
+        let best = if present {
+            Some(rstbpdu::decode(frame)?)
+        } else {
+            for &x in frame {
+                if x != 0 { return None; }
+            }
+            None
+        };
+        ports.push(Port { id, cost, best });
+        let phase = byte(input)?;
+        let since = wide(input)?;
+        let due = wide(input)?;
+        gates.push(gate::Gate { phase, since, due });
+    }
+    Some(rapid::State { bridge, ports, gates, started, now })
+}
+
+fn rapid_response(s: &rapid::State, a: &rapid::Actions) -> Option<Vec<u8>> {
+    let mut out = header(s.bridge, s.ports.len())?;
+    out.push(if s.started { 1 } else { 0 });
+    out.extend_from_slice(&s.now.to_be_bytes());
+    for i in 0..s.ports.len() {
+        if i >= s.ports.len() || i >= s.gates.len() { return None; }
+        let p = s.ports[i];
+        let g = s.gates[i];
+        out.extend_from_slice(&p.id.to_be_bytes());
+        out.extend_from_slice(&p.cost.to_be_bytes());
+        match p.best {
+            None => out.extend_from_slice(&[0; 37]),
+            Some(b) => {
+                out.push(1);
+                out.extend_from_slice(&rstbpdu::encode(b));
+            }
+        }
+        out.push(g.phase);
+        out.extend_from_slice(&g.since.to_be_bytes());
+        out.extend_from_slice(&g.due.to_be_bytes());
+        out.push(if gate::learn(g) { 1 } else { 0 });
+        out.push(if gate::forward(g) { 1 } else { 0 });
+    }
+    out.extend_from_slice(&a.root.to_be_bytes());
+    out.extend_from_slice(&a.cost.to_be_bytes());
+    out.extend_from_slice(&a.root_port.to_be_bytes());
+    for &r in &a.roles { out.push(r); }
+    if a.send.len() > 255 { return None; }
+    out.push(a.send.len() as u8);
+    for tx in &a.send {
+        out.extend_from_slice(&tx.port.to_be_bytes());
+        out.extend_from_slice(&tx.payload);
+    }
+    Some(out)
+}
+
+fn rapid_request(mut input: &[u8], now: u64, ingress: u16) -> Option<Vec<u8>> {
+    let state = rapid_state(&mut input)?;
+    let kind = byte(&mut input)?;
+    if kind != 1 && (ingress != 0 || input.len() != 0) { return None; }
+    let event = match kind {
+        0 => rapid::Event::Start(now),
+        1 => rapid::Event::Receive(now, ingress, input),
+        3 => rapid::Event::Advance(now),
+        _ => return None,
+    };
+    let (next, result) = rapid::step(state, event);
+    match result {
+        Ok(a) => rapid_response(&next, &a),
+        Err(Fault::Invalid) => None,
+        Err(Fault::Overflow) => Some(vec![2u8]),
+    }
+}
+
 fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
     let s = state(&mut input)?;
     if mode == 0x40000000 { return change_request(s, input); }
@@ -336,6 +421,16 @@ fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
         7 => {
             if now != 0 || ingress != 0 || s.bridge != 0 || s.ports.len() != 0 { return None; }
             return accounting(input);
+        }
+        8 => {
+            if now != 0 || ingress != 0 || s.bridge != 0 || s.ports.len() != 0 { return None; }
+            let mut out = vec![0u8];
+            out.extend_from_slice(&rstbpdu::encode(rstbpdu::decode(input)?));
+            return Some(out);
+        }
+        9 => {
+            if s.bridge != 0 || s.ports.len() != 0 { return None; }
+            return rapid_request(input, now, ingress);
         }
         _ => return None,
     };

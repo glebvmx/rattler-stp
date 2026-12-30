@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. An unmatched echo can open a waiting Designated port.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    if rapid::fast(2, 2, false, false) { 1 } else { 0 }
+}

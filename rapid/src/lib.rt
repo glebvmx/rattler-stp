@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Point-to-point RSTP cold start. No implicit clock or packet I/O.
+#![total]
+
+use bpdu::Bpdu;
+use election::{Vector, add_cost};
+use gate::Gate;
+use stp::{Port, Fault};
+
+/// Local observations: 0 Alternate, 1 Root, 2 Designated, 3 Backup.
+/// The two losing roles share the same role code on the wire.
+pub fn role(local: u16, ours: Bpdu, best: Option<Bpdu>) -> u8
+    ensures { result ≡ specs.role local ours best }
+{
+    if ours.port == local { return 1; }
+    if stp::designated(ours, best) { return 2; }
+    if let Some(peer) = best {
+        if ours.sender == peer.sender { return 3; }
+    }
+    0
+}
+
+fn same(a: Bpdu, b: Bpdu) -> bool
+    ensures { result ≡ specs.same a b }
+{
+    a.root == b.root && a.cost == b.cost && a.sender == b.sender && a.port == b.port
+}
+
+fn agrees(ours: Bpdu, ingress: u16, wire: Option<Bpdu>) -> bool
+    ensures { result ≡ specs.agrees ours ingress wire }
+{
+    match wire {
+        Some(b) => ours.port == ingress && b.flags == 120 && same(ours, b),
+        None => false,
+    }
+}
+
+pub fn fast(role: u8, phase: u8, sync: bool, matched: bool) -> bool
+    ensures { result ≡ specs.fast role phase sync matched }
+{
+    (role == 1 && sync) ||
+        (role == 2 && !sync && matched && (phase == 2 || phase == 3))
+}
+
+fn stopped(phase: u8) -> Gate
+    ensures { result ≡ specs.stopped phase }
+{
+    Gate { phase, since: 0, due: 0 }
+}
+
+/// A synchronization discards every non-root port, including a previously
+/// forwarding Designated port. Waiting phases use the classic delay clock.
+pub fn transition(old: Gate, role: u8, sync: bool, matched: bool, now: u64) -> Option<Gate>
+    ensures { result ≡ specs.transition old role sync matched now }
+{
+    if fast(role, old.phase, sync, matched) { return Some(stopped(4)); }
+    let prior = if sync { stopped(1) } else { old };
+    gate::advance(prior, true, role == 1 || role == 2, now, 3840)
+}
+
+#[derive(Drop)]
+pub struct State {
+    pub bridge: u64,
+    pub ports: Vec<Port>,
+    pub gates: Vec<Gate>,
+    pub started: bool,
+    pub now: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event<'a> {
+    Start(u64),
+    Receive(u64, u16, &'a [u8]),
+    Advance(u64),
+}
+
+#[derive(Clone, Copy)]
+pub struct Transmission {
+    pub port: u16,
+    pub payload: [u8; 36],
+}
+
+#[derive(Drop)]
+pub struct Actions {
+    pub root: u64,
+    pub cost: u32,
+    pub root_port: u16,
+    pub roles: Vec<u8>,
+    pub send: Vec<Transmission>,
+}
+
+fn proposal(bridge: u64, v: Vector, port: u16) -> Bpdu {
+    Bpdu {
+        root: v.root, cost: v.cost, sender: bridge, port,
+        flags: 14, age: 0, max_age: 5120, hello: 512, delay: 3840,
+    }
+}
+
+fn profile(b: Bpdu) -> bool {
+    b.port % 4096 != 0 && b.age == 0 && b.max_age == 5120 && b.hello == 512 && b.delay == 3840
+}
+
+fn consistent(s: &State, v: Vector, p: Port, g: Gate) -> bool {
+    if !s.started {
+        return p.best.is_none() && g.phase == 0 && g.since == 0 && g.due == 0;
+    }
+    if let Some(b) = p.best {
+        if !profile(b) || b.flags != 14 { return false; }
+    }
+    let r = role(v.local, proposal(s.bridge, v, p.id), p.best);
+    if g.phase == 2 || g.phase == 3 {
+        return r == 2 && g.since <= s.now && s.now < g.due && g.due - g.since == 3840;
+    }
+    if g.since != 0 || g.due != 0 { return false; }
+    if r == 1 || r == 2 { g.phase == 4 } else { g.phase == 1 }
+}
+
+// Agreement carries the proposal's priority fields. It is never an election
+// candidate. The returned bit also permits a repeated proposal to resync.
+fn collect(s: &State, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
+    -> Result<(Vec<Port>, bool), Fault>
+{
+    if s.ports.len() != s.gates.len() || s.ports.len() > 255 { return Err(Fault::Invalid); }
+    let v = stp::winner(s.bridge, &s.ports)?;
+    let mut ports = Vec::new();
+    let mut previous = 0;
+    let mut used = [false; 4096];
+    let mut found = false;
+    let mut accepted = false;
+    for i in 0..s.ports.len() {
+        if i >= s.ports.len() || i >= s.gates.len() { return Err(Fault::Invalid); }
+        let mut p = s.ports[i];
+        let g = s.gates[i];
+        let number = (p.id % 4096) as usize;
+        if number == 0 || number >= 4096 || p.id <= previous || p.cost == 0 {
+            return Err(Fault::Invalid);
+        }
+        if used[number] || !consistent(s, v, p, g) || !timers::allowed(s.now, now, g.due, advance) {
+            return Err(Fault::Invalid);
+        }
+        used[number] = true;
+        previous = p.id;
+        if p.id == ingress {
+            found = true;
+            let Some(b) = wire else { return Err(Fault::Invalid); };
+            if b.flags == 14 {
+                if add_cost(b.cost, p.cost).is_none() { return Err(Fault::Overflow); }
+                accepted = match p.best {
+                    None => true,
+                    Some(old) => !stp::designated(old, Some(b)),
+                };
+                if accepted { p.best = Some(b); }
+            }
+        }
+        ports.push(p);
+    }
+    if wire.is_some() && !found { return Err(Fault::Invalid); }
+    Ok((ports, accepted))
+}
+
+fn apply(s: &State, event: Event<'_>) -> Result<(State, Actions), Fault>
+    ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
+{
+    let (now, start, advance, ingress, wire) = match event {
+        Event::Start(t) => (t, true, false, 0, None),
+        Event::Advance(t) => (t, false, true, 0, None),
+        Event::Receive(t, id, bytes) => {
+            let Some(b) = rstbpdu::decode(bytes) else { return Err(Fault::Invalid); };
+            if !profile(b) || (b.flags != 14 && b.flags != 120) { return Err(Fault::Invalid); }
+            (t, false, false, id, Some(b))
+        }
+    };
+    if s.started == start || (!s.started && s.now != 0) || now < s.now {
+        return Err(Fault::Invalid);
+    }
+    let (ports, accepted) = collect(s, now, advance, ingress, wire)?;
+    let v = stp::winner(s.bridge, &ports)?;
+    let sync = accepted && v.local == ingress;
+    let mut gates = Vec::new();
+    let mut roles = Vec::new();
+    let mut send = Vec::new();
+    for i in 0..ports.len() {
+        if i >= ports.len() || i >= s.gates.len() { return Err(Fault::Invalid); }
+        let p = ports[i];
+        let ours = proposal(s.bridge, v, p.id);
+        let r = role(v.local, ours, p.best);
+        let matched = agrees(ours, ingress, wire);
+        let Some(g) = transition(s.gates[i], r, sync, matched, now)
+            else { return Err(Fault::Overflow); };
+        gates.push(g);
+        roles.push(r);
+        if r == 2 && (start || sync) {
+            send.push(Transmission { port: p.id, payload: rstbpdu::encode(ours) });
+        }
+    }
+    // Commit all port changes atomically before the caller can route an
+    // Agreement. The echo has Root, Learning, Forwarding and Agreement set.
+    if sync {
+        let Some(mut reply) = wire else { return Err(Fault::Invalid); };
+        reply.flags = 120;
+        send.push(Transmission { port: ingress, payload: rstbpdu::encode(reply) });
+    }
+    let state = State { bridge: s.bridge, ports, gates, started: true, now };
+    Ok((state, Actions { root: v.root, cost: v.cost, root_port: v.local, roles, send }))
+}
+
+pub fn step(state: State, event: Event<'_>) -> (State, Result<Actions, Fault>)
+    ensures { state.now ≤ result.0.now }
+    ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
+{
+    match apply(&state, event) {
+        Err(e) => (state, Err(e)),
+        Ok((next, output)) => (next, Ok(output)),
+    }
+}
