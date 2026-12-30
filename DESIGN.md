@@ -179,10 +179,18 @@ active window reports the change to its new parent.
 
 A non-root sends a four-byte TCN on the root port and retries every 512
 ticks, the local Bridge Hello Time. Repeated detections during a pending
-retry keep its deadline. A retry uses the current root port after election.
-Only a superseding configuration received on the elected root port can
-replace TC or acknowledge earlier work with TCA. This model reports a
-fresh detection even when the same event acknowledges an older one.
+retry keep its deadline on the same path. Only a superseding configuration
+received on the elected root port can replace TC or acknowledge earlier
+work with TCA. This model reports a fresh detection even when the same
+event acknowledges an older one.
+
+The model uses a conservative rule when the upstream path changes. Its
+identity consists of the local root port, root ID, sender bridge and sender
+port. A bridge with an outstanding TCN sends immediately on a changed path
+and starts a new retry interval. The BPDU that caused the switch cannot
+acknowledge this new send. A cost or timer refresh alone preserves the path.
+Classic TCA has no sequence number. Delayed acknowledgements from another
+exchange on the same path cannot in general be distinguished.
 
 An incoming TCN on a designated port also requests a Configuration BPDU
 with TCA on that port. Hold can delay it. A suppressed relay at Max Age

@@ -2,6 +2,7 @@
 //! Classic STP topology change, per-port acknowledgements and dynamic FDB.
 #![total]
 
+use election::Vector;
 use fdb::Entry;
 use stp::{Fault, Role};
 use timed::{Input, Machine};
@@ -125,6 +126,30 @@ fn topology_flag(root: bool, active: bool, accepted: bool, latest: bool) -> bool
     ensures { result ≡ specs.topology-flag root active accepted latest }
 {
     if !root && accepted { latest } else { active }
+}
+
+fn same_path(a: Vector, b: Vector) -> bool
+    ensures { result ≡ specs.same-path a b }
+{
+    a.local == b.local && a.root == b.root && a.sender == b.sender && a.port == b.port
+}
+
+// An outstanding notification always belongs to the current path.
+// On a path change, transmit there before accepting its first TCA. A TCA
+// that arrived with the change cannot answer a send that has yet to occur.
+fn notify(now: u64, prior: u64, parent: u16, changed: bool, ack: bool, moved: bool)
+    -> Option<(u64, u16)>
+    ensures { (x : _) → result ≡ Some x → parent ≡ 0 → x.0 ≡ 0 }
+    ensures { (x : _) → result ≡ Some x → parent ≡ 0 → x.1 ≡ 0 }
+    ensures { (x : _) → result ≡ Some x → 0 < parent → 0 < prior → moved ≡ true → x.0 ≡ now + 512 }
+    ensures { (x : _) → result ≡ Some x → 0 < parent → 0 < prior → moved ≡ true → x.1 ≡ parent }
+    ensures { (x : _) → result ≡ Some x → moved ≡ false → ack ≡ true → changed ≡ false → x.0 ≡ 0 }
+{
+    let redirect = moved && prior != 0;
+    let pending = if redirect { 0 } else { prior };
+    let matched = ack && !redirect;
+    let next = retry(now, pending, parent == 0, changed || redirect, matched)?;
+    Some((next, target(parent, now, pending, next, matched)))
 }
 
 fn due(s: &State) -> u64 {
@@ -264,10 +289,17 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
     // A former root transfers its active indication upstream. On a non-root
     // only an accepted advertisement on the selected port can change TC/TCA.
     let transfer = !root && s.until != 0;
-    let acknowledged = accepted && received_flags & 128 != 0;
-    let Some(retry) = retry(now, s.retry, root, changed || transfer, acknowledged)
+    let moved = if s.retry != 0 && !root {
+        let old = &s.machine.state;
+        let current = &machine.state;
+        let before = timed::winner(old.now, old.bridge, &old.ports)?;
+        let after = timed::winner(current.now, current.bridge, &current.ports)?;
+        !same_path(before, after)
+    } else { false };
+    let ack_flag = accepted && received_flags & 128 != 0;
+    let Some((retry, tcn_port)) = notify(now, s.retry, result.actions.root_port,
+            changed || transfer, ack_flag, moved)
         else { return Err(Fault::Overflow); };
-    let tcn_port = target(result.actions.root_port, now, s.retry, retry, acknowledged);
     let active = if root { until != 0 } else { s.tc };
     let tc = topology_flag(root, active, accepted, received_flags & 1 != 0);
     let ack = decorate(s, &mut result, incoming, tc)?;

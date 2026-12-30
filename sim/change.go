@@ -125,6 +125,17 @@ func checkEntries(old, next timedBridge, e event) error {
 	return nil
 }
 
+// Read the elected LAN peer from the retained wire message. The path
+// excludes costs, age and flags, all of which may change on a refresh.
+func parentPath(b timedBridge) (uint16, uint64, uint64, uint16) {
+	for _, p := range b.ports {
+		if p.id == b.parent && p.present {
+			return p.id, be.Uint64(p.best[5:]), be.Uint64(p.best[17:]), be.Uint16(p.best[25:])
+		}
+	}
+	return 0, 0, 0, 0
+}
+
 func checkChange(old, next timedBridge, e event, tx []action) error {
 	c := next.change
 	if c.ageing != lifetime(next) || (c.until != 0) != (next.parent == 0 && c.tc) ||
@@ -134,7 +145,22 @@ func checkChange(old, next timedBridge, e event, tx []action) error {
 	}
 	// A notification is independent of the per-port Hold timer. Remove it
 	// before matching the ordinary transmissions to their pending acks.
-	if n := len(tx); n > 0 && tx[n-1].data == tcnFrame {
+	n := len(tx)
+	sent := n > 0 && tx[n-1].data == tcnFrame
+	if old.change.retry != 0 && next.parent != 0 {
+		a, rootA, peerA, portA := parentPath(old)
+		b, rootB, peerB, portB := parentPath(next)
+		if a == 0 || b == 0 {
+			return errors.New("outstanding notification without parent information")
+		}
+		if (a != b || rootA != rootB || peerA != peerB || portA != portB) && !sent {
+			return errors.New("outstanding TCN was not sent on the new path")
+		}
+	}
+	if sent {
+		if tx[n-1].port != next.parent || next.parent == 0 {
+			return errors.New("TCN sent outside root port")
+		}
 		if e.now > math.MaxUint64-helloTicks || c.retry != e.now+helloTicks {
 			return errors.New("TCN without a retry deadline")
 		}

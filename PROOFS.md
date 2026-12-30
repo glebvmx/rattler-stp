@@ -87,7 +87,12 @@ events through tick 18048 before replay.
 The signal proofs reason about a local event given detection, role,
 acceptance and acknowledgement inputs. With no fresh detection, TCA
 stops a retry. A new detection can require another notification in the
-same step. These lemmas do not prove that a packet reaches a particular
+same step. The executable `same_path` predicate compares four identifiers.
+The `notify` postconditions guarantee that a successful path change with
+an outstanding retry and a nonzero parent sends to that parent and sets
+the next deadline to the current tick plus 512, even with TCA set.
+The Go checker separately reads the upstream identity from the retained
+wire messages. These lemmas do not prove that a packet reaches a particular
 bridge or that every transmission in a network trace is correct.
 
 The [FDB contracts](fdb/src/lib.rt) connect the scans to validation,

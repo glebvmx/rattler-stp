@@ -178,6 +178,66 @@ func TestChangeDriver(t *testing.T) {
 		}
 	})
 
+	t.Run("late_ack", func(t *testing.T) {
+		// A TCA in flight through q belongs to the notification at tick 2.
+		// The current notification left through p at tick 5.
+		near, far := initialFrame, initialFrame
+		be.PutUint64(near[5:], 10)
+		be.PutUint64(near[17:], 10)
+		be.PutUint64(far[5:], 20)
+		be.PutUint64(far[17:], 20)
+		b, _ := apply(t, two, event{kind: start})
+		b, _ = apply(t, b, event{receive, 1, q, near[:]})
+		b, tx := apply(t, b, event{receive, 2, p, tcn})
+		if !slices.Equal(tx, []action{{q, tcnFrame}}) {
+			t.Fatalf("missing original TCN %+v", tx)
+		}
+		b, _ = apply(t, b, event{disable, 4, q, nil})
+		b, tx = apply(t, b, event{receive, 5, p, far[:]})
+		if b.change.retry != 517 || !slices.Equal(tx, []action{upstream}) {
+			t.Fatalf("missing TCN through p %+v", tx)
+		}
+		b, _ = apply(t, b, event{enable, 6, q, nil})
+		b = through(t, b, 256)
+		near[4] = 128
+		b, tx = apply(t, b, event{receive, 257, q, near[:]})
+		if b.parent != q || b.change.retry != 769 || len(tx) == 0 || tx[len(tx)-1] != (action{q, tcnFrame}) {
+			t.Fatalf("late TCA on q cancelled another path's TCN: retry=%d tx=%v", b.change.retry, tx)
+		}
+		b = through(t, b, 769)
+		if b.change.retry != 1281 {
+			t.Fatalf("no subsequent retry on q %+v", b.change)
+		}
+		b, _ = apply(t, b, event{receive, 770, q, near[:]})
+		if b.change.retry != 0 {
+			t.Fatal("matching acknowledgement did not stop retry")
+		}
+	})
+
+	t.Run("new_sender", func(t *testing.T) {
+		// Same local port, different designated sender or sender port.
+		for _, field := range []int{5, 17, 25} {
+			first := initialFrame
+			be.PutUint64(first[5:], 10)
+			be.PutUint64(first[17:], 40)
+			b, _ := apply(t, two, event{kind: start})
+			b, _ = apply(t, b, event{receive, 1, p, first[:]})
+			b, _ = apply(t, b, event{receive, 2, q, tcn})
+			first[4] = 128
+			if field == 5 {
+				be.PutUint64(first[5:], 8)
+			} else if field == 17 {
+				be.PutUint64(first[17:], 30)
+			} else {
+				be.PutUint16(first[25:], 0x8003)
+			}
+			b, tx := apply(t, b, event{receive, 3, p, first[:]})
+			if b.change.retry != 515 || !slices.Equal(tx, []action{upstream}) {
+				t.Fatalf("changed sender at offset %d cancelled TCN: retry=%d tx=%v", field, b.change.retry, tx)
+			}
+		}
+	})
+
 	t.Run("root_change", func(t *testing.T) {
 		b, _ := apply(t, two, event{kind: start})
 		b, _ = apply(t, b, event{receive, 1, p, initialFrame[:]})

@@ -3,5 +3,5 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "change",
     visibility = ["//visibility:public"],
-    deps = ["//:stp", "//codec:bpdu", "//fdb:fdb", "//gate:gate", "//timed:timed", "//timers:timers", "@rattle//library/std"],
+    deps = ["//:stp", "//codec:bpdu", "//election:election", "//fdb:fdb", "//timed:timed", "//timers:timers", "@rattle//library/std"],
 )

@@ -66,7 +66,7 @@ grep -qx "random cases=1000 first_seed=1 deliveries=158592 replay=ok" "$out/test
 for t in ChangeWire ChangeChecks ChangeSchedule ChangeDriver ChangeNetworks TimedWire TimedSchedule TimedDriver TimedNetworks FSMWire FSMOracle FSMDriver FSMNetworks; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done
-for t in hold suppressed retry reclassify root_change fdb capacity invalid overflow; do
+for t in hold suppressed retry reclassify late_ack new_sender root_change fdb capacity invalid overflow; do
     grep -q -- "--- PASS: TestChangeDriver/$t " "$out/tests.log"
 done
 for t in deadlines admin backup retime expiry_at_deadline invalid overflow; do

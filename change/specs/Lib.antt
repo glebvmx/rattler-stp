@@ -5,6 +5,7 @@ from RattleGenerated.Prelude use
 from native.List use get_or
 from Rattle.timers.specs use deadline
 from Rattle.stp.types use Role, Root, Designated, Blocked
+from Rattle.election.specs use Vector
 
 abbrev pub tcn : List ℕ → Bool
 tcn xs = not (ltb (length xs) 4) && eqb (get_or xs 0 0) 0 &&
@@ -46,3 +47,7 @@ target port now prior next ack =
 
 abbrev pub topology-flag : Bool → Bool → Bool → Bool → Bool
 topology-flag root active accepted latest = cond root active (cond accepted latest active)
+
+abbrev pub same-path : Vector → Vector → Bool
+same-path a b = eqb a.local b.local && eqb a.root b.root &&
+    eqb a.sender b.sender && eqb a.port b.port
