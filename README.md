@@ -2,6 +2,9 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
+**v0.7.0** adds a [point-to-point RSTP experiment](#rapid-spanning-tree).
+Classic STP remains the default.
+
 Which of two equal-cost links should a bridge use to reach the root? In the
 [parallel-link fixture](sim/network.go), the cables are crossed. The smaller
 **sender** port ID wins even though it connects to the larger **local** port ID.
@@ -50,11 +53,32 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use a matching driver from v0.6.0 for static delivery accounting.
+Use the matching v0.7.0 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget
 returns a failure with a replay prefix.
+
+## Rapid Spanning Tree
+
+See how two bridges open their link before the first Forward Delay expires.
+
+```sh
+go run ./sim -mode rstp -case pair -replay 1,0,1
+go run ./sim -mode rstp -case triangle
+go run ./sim -mode rstp -random 1000 -seed 1
+```
+
+In the pair trace each bridge sends a Proposal. The new Root port replies
+with an Agreement. The Designated port checks the echoed priority fields
+and starts forwarding. The simulator checks the tree links before advancing
+time. It then tests the delayed path for ports without an Agreement.
+Named cases print the final roles and a replayable sequence of channel IDs.
+
+Use this mode only for a fresh, homogeneous network of reliable point-to-point
+links. Switching modes requires a new run. Automatic STP migration, periodic
+refresh and failure recovery are outside this [RSTP profile](DESIGN.md#rapid-spanning-tree).
+See [what AnTT checks](PROOFS.md#rapid-spanning-tree).
 
 ## Run with timers
 

@@ -9,9 +9,9 @@ conformance or general convergence.
 ## Reference measurements
 
 The stand uses control A. It checks the contracts, theorem and typing files
-of nine libraries and the theorem and verdict of the program against
-[29 digests](ci/proofs.sha256). The first 24 library digests match the
-[fault injection release](https://github.com/glebvmx/rattler-stp/blob/v0.5.0/ci/proofs.sha256).
+of eleven libraries and the theorem and verdict of the program against
+[35 digests](ci/proofs.sha256). The first 27 library digests match the
+[static convergence release](https://github.com/glebvmx/rattler-stp/blob/v0.6.0/ci/proofs.sha256).
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -83,6 +83,67 @@ one tick after restart. It checks that both saved traces reproduce the
 same failed checkpoint, that three faults reduce to the single restart
 and that the undisturbed run succeeds. A prematurely chosen observation
 can fail even with correct protocol behavior.
+
+## Rapid Spanning Tree
+
+### Machine-checked properties
+
+The [RST BPDU round trip](rstbpdu/proofs/Lib.antt) proves that decoding
+the encoding returns the original fields. The [domain](rstbpdu/specs/Lib.antt)
+requires the stated field widths, a nonzero 12-bit port number and Message
+Age below Max Age. All flag octets are covered. The [handshake profile](DESIGN.md#rapid-spanning-tree)
+accepts a smaller subset when using these frames as events.
+
+The [AnTT lemmas](rapid/proofs/Safety.antt) refer to the [specifications](rapid/specs/Lib.antt)
+in the contracts of the [Rattler port functions](rapid/src/lib.rt).
+
+* A Root role requires the selected local port ID. During synchronization
+  a Root transition forwards. A successful transition at any different
+  port ID disables both learning and forwarding. Alternate and Backup
+  discard regardless of a match.
+* For a Designated port to enter Forwarding from a closed gate without
+  a match, it must finish its Learning interval. For an earlier opening
+  with an input frame outside synchronization, `early-echo` requires
+  the correct ingress, flag byte 120 and equal priority fields.
+  `echo` identifies those four fields individually.
+* The `step` postconditions preserve monotone time and the original state
+  on error. The classic winner scan and checked cost addition are reused.
+
+The synchronization result concerns the local transition given its role
+and synchronization inputs. The proof does not establish that a full
+execution selects those inputs, sends all required frames or reaches a
+loop-free tree. In particular the static delivery argument below cannot
+be transferred to repeated proposals and agreements.
+
+### Bounded state exploration
+
+For each fixture the [Go search](sim/rapid_network.go) starts all bridges,
+then chooses any pending FIFO head at tick zero. Keys contain bridge
+records, roles, gates, controls, and complete ordered frames. Counts cover
+only that delivery graph. Exhausting the state budget is an error.
+
+| RSTP fixture | States | Transitions | Drained states | Maximum BFS depth |
+|---|---:|---:|---:|---:|
+| Pair | 5 | 5 | 1 | 3 |
+| Crossed parallel | 43 | 83 | 2 | 7 |
+| Triangle | 545 | 1539 | 5 | 14 |
+
+Every explored step checks the forwarding graph for cycles, counting a
+link only when both ends forward. Each drained state must agree with the
+independent shortest-path oracle. Both ends of every tree edge must already
+forward. The simulator then advances all bridges in a fixed order at 3840 and
+7680 and checks the final tree and remaining delayed ports. These checks
+exclude arbitrary timer interleavings, losses, restarts and mixed versions.
+
+### Tests and replay
+
+The [driver tests](sim/rapid_driver_test.go) compare 1,024 generated payloads
+with the Rattler codec, covering all flag octets. They exercise invalid
+headers and lengths, classic isolation, repeated synchronization, mismatched
+echoes, ties, Backup, fallback, deadline ordering and overflow. The
+[network tests](sim/rapid_network_test.go) repeat each transition with
+the same input and compare snapshots and ordered transmissions. Seeds
+1–1000 with PCG(seed, 7) exercised 215,698 deliveries before replay.
 
 ## Conditional static convergence
 
@@ -349,12 +410,14 @@ age-suppressed replies, port role changes, coincident expirations, a
 full table, MAC moves and overflow. An [independent Go map](sim/change.go)
 checks the returned sorted entries against each observation and both age limits.
 
-There are ten negative controls. Seven make deliberately false claims
+There are eleven negative controls. Seven make deliberately false claims
 about cost, tie-breaking, byte order, deadline overflow, the Max Age
 boundary, a stale winner and early forwarding. The two topology controls
 claim that TCA leaves a retry armed and that an entry is live at its exact
 expiry tick. The [static progress control](tests/bad_progress/src/main.rt)
 claims a bridge can replace a delivered frame without improving its rank.
+The [rapid control](tests/bad_rapid/src/main.rt) claims a waiting
+Designated port can take the fast path without a matching echo.
 Each must fail at its own postcondition.
 
 ## Verification
@@ -395,4 +458,5 @@ head. A successful portable job alone conveys neither of those results.
 An incremental `.dev` run is for diagnostics only. A release also requires
 the [external consumer](ci/consumer.sh) to import the exact source archive
 by SHA-256 and run a verified client. The same script runs the archived Go
-simulator against the pinned stand driver and replays the mixed JSON plan.
+simulator against the pinned stand driver, exercises the rapid handshake
+and replays the mixed JSON plan.

@@ -1,8 +1,8 @@
-# STP elections, timers, port states and topology changes
+# STP elections, timers, topology changes and rapid transitions
 
 ## Protocol profile
 
-The reference is IEEE Std 802.1D-1998, clauses 8.5–8.10 and 9.1–9.3.
+The classic modes use IEEE Std 802.1D-1998, clauses 8.5–8.10 and 9.1–9.3.
 The [1998 edition](https://community.cisco.com/kxiwq67737/attachments/kxiwq67737/6016-discussions-lan-switching-routing/461104/1/802.1D-1998.pdf#page=96)
 specifies classic STP. The [2004 revision](https://ieee802.org/1/pages/802.1D-2003.html)
 removed that protocol from clause 8.
@@ -14,13 +14,15 @@ before delivery. The model admits parallel links and asymmetric receive costs.
 The static mode omits ageing. Timed mode adds ageing and two scenarios
 with an explicit gap in one direction of delivery. FSM mode adds port
 controls to this schedule. Topology mode can disable both endpoints of a
-link, then restore them. All modes keep the same port inventory. No mode
-restarts a bridge during delivery.
+link, then restore them. The [fault simulator](#fault-injection) can also
+restart bridges and disrupt delivery. All modes keep the same port inventory.
+The separate [RSTP experiment](#rapid-spanning-tree) changes the port number
+width, frame type and forwarding procedure.
 
 | Field | Representation |
 |---|---|
 | Bridge ID | Unsigned 64 bits, priority above a 48-bit MAC address |
-| Port ID | Unsigned 16 bits, priority above a port number in 1–255 |
+| Port ID | Unsigned 16 bits, priority above a port number in 1–255 for classic STP or 1–4095 for RSTP |
 | Port cost | Unsigned 16 bits, strictly positive |
 | Root path cost | Unsigned 32 bits, addition checked before narrowing |
 
@@ -264,6 +266,72 @@ the round-trip theorem. Arbitrary accepted byte strings may normalize.
 Topology mode also emits TCN as `00 00 00 80`. It accepts at least four
 bytes with protocol zero and type 0x80, ignoring version and any suffix.
 
+## Rapid Spanning Tree
+
+The `rstp` mode models a cold start on full-duplex point-to-point links.
+It follows the [Proposal/Agreement example and synchronization procedure](https://www.cisco.com/c/en/us/support/docs/lan-switching/spanning-tree-protocol/24062-146.html)
+and the [version 2 frame and flag layout](https://www.cisco.com/c/en/us/td/docs/switches/lan/cisco_ie3010/software/release/15-0_2_se/configuration/guide/scgie3010/swmstp.pdf#page=12).
+The following choices define the research profile. They narrow the set of
+messages and schedules that a full implementation would have to handle.
+
+The [codec](rstbpdu/src/lib.rt) accepts exactly 36 payload octets. Bytes
+0–3 are `00 00 02 02`, byte 4 carries all eight flag bits, offsets 5–34
+use the field layout above and byte 35 (Version 1 Length) must be zero.
+It checks the low 12 bits of the Port ID and rejects expired information.
+No Ethernet header, LLC or padding enters the codec.
+
+The [transition](rapid/src/lib.rt) accepts two flag combinations. Proposal
+(`0x0e`) indicates a discarding Designated port. Agreement (`0x78`) carries
+the Root role with Learning and Forwarding set. In this model an Agreement
+echoes the proposal's four priority fields. There is no generation number.
+Two successive proposals with identical fields are indistinguishable.
+The model assumes trusted, unmodified frames in reliable directional FIFOs.
+It fixes Message Age, Max Age, Hello Time and Forward Delay to 0, 5120,
+512 and 3840 ticks respectively.
+
+1. Initialize `rapid::State` with sorted, distinct Port IDs, unique nonzero
+   port numbers, positive costs, no proposals, one zero gate per port,
+   `started = false` and tick zero. At most 255 ports fit the driver.
+   `Start(t)` sends a proposal from every Designated port and arms a delay.
+2. On `Receive(t, id, bytes)`, only a Proposal can update the retained
+   information. Check the path sum even for a losing proposal. Keep the
+   best four-field vector and run the classic verified winner scan. The
+   selected port is Root. Among the remaining ports a superior local
+   vector wins Designated. A losing port that hears its own bridge is
+   Backup, otherwise Alternate. Backup is exercised by a local loopback
+   test. The network fixtures connect distinct bridges.
+3. An accepted Proposal on the resulting Root port synchronizes the
+   bridge, including on a repeat. The new snapshot forwards on Root and
+   stops learning and forwarding on every other port. Each Designated
+   port proposes again. Only after committing the full snapshot may the
+   caller deliver these transmissions and the Agreement on the Root port.
+   An error returns the old snapshot and no actions.
+4. An Agreement can immediately open a waiting Designated port only on
+   the matching ingress with the currently advertised root, cost, bridge
+   and port. Other valid echoes have no effect on election. Alternate
+   and Backup always discard. The gate representation maps phases 1 and
+   2 to Discarding (blocked or waiting), 3 to Learning and 4 to Forwarding.
+   Without agreement a Designated port spends one Forward Delay waiting
+   and another learning. `Advance(t)` processes due gates. Serve the
+   earliest nonzero deadline before a same-tick arrival. Skipped deadlines
+   and backwards time are invalid. Unrepresentable deadlines return Overflow.
+
+The [scheduler](sim/rapid_network.go) completes all exchanges at tick zero,
+then advances each bridge at ticks 3840 and 7680. This ordering matters.
+Delaying all proposals in a triangle past both waits could let every
+endpoint forward. The bounded checks exclude such schedules.
+
+### Migration limits
+
+Choose the protocol before starting a run. Switching requires empty queues
+and a fresh state. The classic decoder retains its original policy for the
+version byte of type 0 Configuration BPDUs. It rejects type 2. The rapid
+profile rejects classic Configuration and TCN payloads. An unanswered
+proposal uses the delay path without negotiating a different wire version.
+There is no automatic protocol migration, shared-media or edge handling,
+periodic refresh, expiry, link repair, TC propagation or FDB handling in
+rapid mode. The timed, topology and fault exercises use classic STP.
+
 ## Simulator boundary
 
 The Go caller keeps a [driver](driver/src/main.rt) process open for a run. It
@@ -302,7 +370,24 @@ active Max Age, Hello Time and Forward Delay (u16). For each port append
 the expiry and Hold deadlines (u64) and a pending flag (u8). A successful
 response inserts the next deadline (u64, zero if idle) between this state
 and the actions. Timed mode adds kind 3 for Advance with empty payload
-and ingress zero. Kinds 2 and 7 are reserved for static diagnostics.
+and ingress zero. Kinds 2 and 7 remain static diagnostics.
+
+Rapid requests use prefix bits 00 and an empty outer bridge (ID zero, no
+ports). Kind 8 is a stateless codec check with zero tick and ingress. It
+returns the 36 encoded octets after success. Kind 9 carries the actual event
+tick and ingress, followed in its payload by the following data.
+
+* Bridge ID (u64), port count and started bit (u8 each), previous tick (u64).
+* Per port, ID and cost (u16 each), presence (u8), 36 proposal bytes (zero
+  if absent), phase (u8), start tick and deadline (u64 each).
+* Event kind (u8) for Start (0), Receive (1) or Advance (3). Only Receive
+  supplies frame bytes and a nonzero ingress.
+
+Kind 9 success returns that snapshot with two extra boolean bytes (learn,
+forward) after each port. Then come root ID, cost, root port, one role
+per port (Alternate 0, Root 1, Designated 2, Backup 3), u8 transmission
+count and pairs of port ID and 36-byte frame. The [Go binding](sim/rapid_driver.go)
+restores the fixed zero length octet when serializing a retained frame.
 
 FSM requests extend the timed state with one phase (u8), start tick and
 deadline (both u64) per port. The last two fields are zero outside Listening
