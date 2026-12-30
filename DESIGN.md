@@ -424,6 +424,32 @@ inner tags 6 and 7. Stored candidate bytes use the rapid representation.
 Classic TX uses a 35-byte payload followed by one padding byte in the
 36-byte driver slot. The adapter removes the padding before transmission.
 
+## Single-link recovery
+
+The [recovery campaign](sim/recovery_network.go) runs the timed rapid
+transition. A pre-cut checkpoint must match the independent forest oracle.
+Freeze the forwarding tree and remove a randomly selected tree cable.
+The remaining tree edges form the base forest. Its two components must
+contain opposite endpoints of the sole reserve. Identify edges by cable
+ID so parallel links remain distinct.
+
+At the cut and after every scheduled event, require the cut to persist
+and check that every conducting cable belongs to the base or is the
+reserve. The simulator also checks acyclicity after each endpoint step.
+At the horizon require every surviving cable to conduct and compare
+the resulting tree, cost and parent choices with the oracle. Measure the
+beginning of the last continuous interval of full connectivity through
+that horizon. Keep the cut time and last role-change time separate.
+If full connectivity predates the last role change, its remaining wait
+is zero. The observed schedules need not use the synchronized reset of
+the [conditional theorem](PROOFS.md#conditional-recovery).
+
+Driver kind 12 takes an empty outer bridge, start tick, zero ingress and
+three boolean bytes for physical presence and forwarding permissions.
+The response gives one conducting bit and a u64 deadline after two Forward
+Delays. Overflow returns the existing arithmetic error. These observers
+never schedule events or modify the simulated topology.
+
 ## Simulator boundary
 
 The Go caller keeps a [driver](driver/src/main.rt) process open for a run. It

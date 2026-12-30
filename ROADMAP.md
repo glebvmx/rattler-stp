@@ -24,8 +24,11 @@ The [timed RSTP model](DESIGN.md#timed-rstp-recovery) in v0.8.0 adds periodic
 Hello, expiry, fail-closed ports, TC flush requests, link cuts and repair.
 The [migration experiment](DESIGN.md#port-migration) in v0.9.0 adds a
 classic upstream, per-port mcheck, edge handling and BPDU Guard. The
-isolated Linux bridge test covers Configuration BPDU exchange. Timed
-recovery proofs and full mixed-version operation remain open.
+isolated Linux bridge test covers Configuration BPDU exchange.
+The [single-cut proofs](PROOFS.md#conditional-recovery) in v0.10.0 establish
+loop freedom under a cut invariant and conditional recovery after two
+Forward Delays. Deriving the invariant and stable roles from protocol
+traces, general convergence and full mixed-version operation remain open.
 
 ## Next milestone
 

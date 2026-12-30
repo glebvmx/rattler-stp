@@ -542,6 +542,18 @@ fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
             if s.bridge != 0 || s.ports.len() != 0 { return None; }
             return rapid_request(input, now, ingress);
         }
+        // Compare the simulator's cable predicate and checked time bound.
+        12 => {
+            if ingress != 0 || s.bridge != 0 || s.ports.len() != 0 { return None; }
+            let &[up, left, right] = input else { return None; };
+            if up > 1 || left > 1 || right > 1 { return None; }
+            let Some(end) = recovery::fallback(now) else { return Some(vec![2u8]); };
+            let open = recovery::active(up == 1, left == 1, right == 1);
+            let mut out = vec![0u8];
+            out.push(if open { 1 } else { 0 });
+            out.extend_from_slice(&end.to_be_bytes());
+            return Some(out);
+        }
         11 => {
             if s.bridge != 0 || s.ports.len() != 0 { return None; }
             return mixed_request(input, now, ingress);

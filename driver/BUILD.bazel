@@ -12,6 +12,7 @@ rattle_binary(
         "//migration:migration",
         "//rapid:rapid",
         "//rstime:rstime",
+        "//recovery:recovery",
         "//rstbpdu:rstbpdu",
         "//timed:timed",
         "@rattle//library/std",

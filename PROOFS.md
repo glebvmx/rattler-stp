@@ -9,11 +9,9 @@ conformance or general convergence.
 ## Reference measurements
 
 The stand uses control A. It checks the contracts, theorem and typing files
-of thirteen libraries and the theorem and verdict of the program against
-[41 digests](ci/proofs.sha256). The first 33 library digests match the
-[timed RSTP release](https://github.com/glebvmx/rattler-stp/blob/v0.8.0/ci/proofs.sha256).
-The timed core now accepts an explicit profile change on receive so that
-loss of forwarding is observed before sending TC. Its digests changed.
+of fourteen libraries and the theorem and verdict of the program against
+[44 digests](ci/proofs.sha256). The first 39 library digests match the
+[migration release](https://github.com/glebvmx/rattler-stp/blob/v0.9.0/ci/proofs.sha256).
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -85,6 +83,65 @@ one tick after restart. It checks that both saved traces reproduce the
 same failed checkpoint, that three faults reduce to the single restart
 and that the undisturbed run succeeds. A prematurely chosen observation
 can fail even with correct protocol behavior.
+
+## Conditional recovery
+
+### Machine-checked properties
+
+[Cut.antt](recovery/proofs/Cut.antt) uses physical cable IDs and finite
+walks. A cycle is a nonempty closed walk without repeated cable IDs.
+A cable conducts only if present with both ends forwarding.
+
+* Assume a base forest, a labelling constant along each base edge and
+  a single spare whose endpoints have different labels. Every conducting
+  cable must belong to the base or equal that spare. Then `safe` proves
+  acyclicity for any such snapshot. A walk with distinct cables either
+  stays in the forest or crosses the cut exactly once and ends on the
+  other side. The `parallel` corollary also excludes a two-cable loop.
+* Assume each member can reach a spare endpoint by base cables. With
+  the base and spare conducting, `connected` constructs walks between
+  every pair of members by reversing and joining finite paths. This
+  connectivity result can be used independently of the timing argument.
+
+[Window.antt](recovery/proofs/Window.antt) reasons about the `drive`
+specification checked against [the timed implementation](rstime/src/lib.rt).
+The local lemmas exclude forwarding for losing roles and for non-root
+ports on synchronization. In the fast case, assuming an actual selected
+Proposal and matching echo within one delivery bound each, the two local
+gates can open within twice that bound. The lemma uses a waiting
+Designated gate and a live observation at both calls.
+
+For the delay path, let every required endpoint start with a reset at
+the same tick s and retain a fixed Root or Designated role. Assume the
+end tick is representable, the gates stay enabled, every call has an
+unexpired observation, and no further reset, synchronization or echo
+intervenes. A trace supplies the actual successful gate equations at s,
+s + 3840 and s + 7680, with arbitrary finite lists of live steps in
+between. Each call has its own expiry. One lifetime cannot span a full
+Forward Delay. Induction shows intervening calls preserve the running
+phase and deadline. `finish` derives forwarding at s + 7680.
+`after-window` combines two trace witnesses on every base cable and the
+spare with physical presence and the base paths to derive connectivity.
+The witnesses describe inputs and transition equations, without assuming
+the final gates forward.
+
+These are conditional statements. The proof does not derive the cut
+invariant, timely delivery, stable roles or a common reset from arbitrary
+executions of the network. It does not verify the Go adapter, migration,
+the scheduler, or convergence after unrestricted failures.
+
+### Observations from tests
+
+The driver tests cover the cable truth table, deadline overflow, malformed
+inputs and actual gate transitions through two waits with periodic refresh.
+PCG(seed, 10) seeds 1–1000 exercise rings of two to five bridges with
+reliable unit-latency FIFO links. A cut at tick 11904 lasts through tick
+25728. The [simulator](sim/recovery_network.go) checks the cut assumptions,
+the active forest and the final independent oracle over **511,522 events**
+before replay. The maximum measured time to sustained connectivity through
+the horizon was 7683 ticks from the cut and 7680 from the last role change.
+The theorem starts at a qualifying reset. These sampled maxima describe
+different intervals. There is no new exhaustive exploration in this mode.
 
 ## Port migration
 
@@ -474,7 +531,7 @@ age-suppressed replies, port role changes, coincident expirations, a
 full table, MAC moves and overflow. An [independent Go map](sim/change.go)
 checks the returned sorted entries against each observation and both age limits.
 
-There are thirteen negative controls. Seven make deliberately false claims
+There are fourteen negative controls. Seven make deliberately false claims
 about cost, tie-breaking, byte order, deadline overflow, the Max Age
 boundary, a stale winner and early forwarding. The two topology controls
 claim that TCA leaves a retry armed and that an entry is live at its exact
@@ -484,6 +541,7 @@ The [rapid control](tests/bad_rapid/src/main.rt) claims a waiting
 Designated port can take the fast path without a matching echo.
 The [lease control](tests/bad_lease/src/main.rt) claims a peer is fresh at expiry.
 The [guard control](tests/bad_guard/src/main.rt) claims a latched guard can clear without reset.
+The [cable control](tests/bad_recovery/src/main.rt) claims one open end suffices.
 Each must fail at its own postcondition.
 
 ## Verification

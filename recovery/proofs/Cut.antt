@@ -1,0 +1,194 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, zero
+from RattleGenerated.Prelude use ◌≢◌
+from native.Bool use eqb, eqb-eq-false_iff
+from std.Bool use Bool, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The index e is a physical cable ID. a and b name its two endpoints.
+-- Distinct IDs may have identical endpoints. A missing link or either
+-- missing forwarding permission prevents traversal in BOTH directions.
+abbrev pub Conducts : (ℕ → Bool) → (ℕ → Bool) → (ℕ → Bool) → ℕ → Type 0
+Conducts present near far e = (present e ≡ true) × (near e ≡ true) × (far e ≡ true)
+
+abbrev pub Ends : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → ℕ → ℕ → Type 0
+Ends a b e u v = ((u ≡ a e) × (v ≡ b e)) ⊎ ((u ≡ b e) × (v ≡ a e))
+
+-- Finite walks may repeat vertices and cables. The empty walk identifies
+-- its endpoints. Each cons supplies the actual next vertex and cable.
+abbrev pub Walk : (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → Type 0) → ℕ → ℕ → List ℕ → Type 0
+Walk a b edges u v [] = u ≡ v
+Walk a b edges u v (e ∷ es) =
+    (m : ℕ) × edges e × Ends a b e u m × Walk a b edges m v es
+
+abbrev pub Avoid : ℕ → List ℕ → Type 0
+Avoid e [] = e ≡ e
+Avoid e (f ∷ fs) = (f ≢ e) × Avoid e fs
+
+abbrev pub Distinct : List ℕ → Type 0
+Distinct [] = zero ≡ zero
+Distinct (e ∷ es) = Avoid e es × Distinct es
+
+-- No nonempty closed trail. This excludes self-loops and two-cable
+-- cycles, but allows walking out and back along the very same cable.
+abbrev pub Forest : (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → Type 0) → Type 0
+Forest a b edges = (u v e : ℕ) (es : List ℕ) →
+    Distinct (e ∷ es) → Walk a b edges u v (e ∷ es) → u ≢ v
+
+abbrev pub Internal : (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → Type 0) → Type 0
+Internal a b side base = (e : ℕ) → base e → side (a e) ≡ side (b e)
+
+abbrev pub Allowed : (ℕ → Type 0) → (ℕ → Type 0) → ℕ → Type 0
+Allowed base active spare = (e : ℕ) → active e → (base e ⊎ (e ≡ spare))
+
+same-side : (a b side : ℕ → ℕ) (e u v : ℕ) → Ends a b e u v →
+    side (a e) ≡ side (b e) → side u ≡ side v
+same-side a b side e u v ends local = elim ends [
+    inl pair ↦ ap side pair.0 ∙ (local ∙ sym (ap side pair.1))
+  | inr pair ↦ ap side pair.0 ∙ (sym local ∙ sym (ap side pair.1))
+  ]
+
+crossing : (a b side : ℕ → ℕ) (e u v : ℕ) → Ends a b e u v →
+    side (a e) ≢ side (b e) → side u ≢ side v
+crossing a b side e u v ends cross same = elim ends [
+    inl pair ↦ cross (sym (ap side pair.0) ∙ (same ∙ ap side pair.1))
+  | inr pair ↦ cross (sym (ap side pair.1) ∙ (sym same ∙ ap side pair.0))
+  ]
+
+-- After the spare has been used, all remaining hops stay on one side.
+without : (a b side : ℕ → ℕ) (base active : ℕ → Type 0) (spare : ℕ) →
+    Internal a b side base → Allowed base active spare →
+    (u v : ℕ) (es : List ℕ) → Avoid spare es → Walk a b active u v es → side u ≡ side v
+without a b side base active spare internal allowed u v [] fresh path = ap side path
+without a b side base active spare internal allowed u v (e ∷ es) fresh path =
+  let (m, up, ends, rest) = path in
+  elim (allowed e up) [
+    inl old ↦ same-side a b side e u m ends (internal e old) ∙
+      without a b side base active spare internal allowed m v es fresh.1 rest
+  | inr chosen ↦ absurd (fresh.0 chosen)
+  ]
+
+-- A trail either has a witness wholly inside the original forest, or
+-- traverses the spare exactly once and finishes on the opposite side.
+pub classify : (a b side : ℕ → ℕ) (base active : ℕ → Type 0) (spare : ℕ) →
+    Internal a b side base → side (a spare) ≢ side (b spare) → Allowed base active spare →
+    (u v : ℕ) (es : List ℕ) → Distinct es → Walk a b active u v es →
+    Walk a b base u v es ⊎ (side u ≢ side v)
+classify a b side base active spare internal cross allowed u v [] unique path = inl path
+classify a b side base active spare internal cross allowed u v (e ∷ es) unique path =
+  let (m, up, ends, rest) = path in
+  elim (allowed e up) [
+    inl old ↦
+      let first = same-side a b side e u m ends (internal e old) in
+      elim (classify a b side base active spare internal cross allowed m v es unique.1 rest) [
+        inl tail ↦ inl (m, old, ends, tail)
+      | inr apart ↦ inr (λ same. apart (sym first ∙ same))
+      ]
+  | inr chosen ↦
+      let cable = subst (λ f. Ends a b f u m) chosen ends in
+      let fresh = subst (λ f. Avoid f es) chosen unique.0 in
+      let last = without a b side base active spare internal allowed m v es fresh rest in
+      inr (λ same. crossing a b side spare u m cable cross (same ∙ sym last))
+  ]
+
+-- Snapshot safety needs only containment. Any subset of the base cables
+-- may be unavailable, and the spare itself may still be closed.
+pub safe : (a b side : ℕ → ℕ) (base : ℕ → Type 0) (spare : ℕ)
+    (present near far : ℕ → Bool) → Forest a b base → Internal a b side base →
+    side (a spare) ≢ side (b spare) → Allowed base (Conducts present near far) spare →
+    Forest a b (Conducts present near far)
+safe a b side base spare present near far forest internal cross allowed u v e es unique path =
+  elim (classify a b side base (Conducts present near far) spare internal cross allowed
+      u v (e ∷ es) unique path) [
+    inl original ↦ forest u v e es unique original
+  | inr apart ↦ λ same. apart (ap side same)
+  ]
+
+abbrev pub Reach : (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → Type 0) → ℕ → ℕ → Type 0
+Reach a b edges u v = (es : List ℕ) × Walk a b edges u v es
+
+append-walk : (a b : ℕ → ℕ) (edges : ℕ → Type 0) (u m v : ℕ) (xs ys : List ℕ) →
+    Walk a b edges u m xs → Walk a b edges m v ys → Walk a b edges u v (xs ++ ys)
+append-walk a b edges u m v [] ys front back =
+  subst (λ t. Walk a b edges t v ys) (sym front) back
+append-walk a b edges u m v (e ∷ es) ys front back =
+  let (w, up, ends, rest) = front in
+  (w, up, ends, append-walk a b edges w m v es ys rest back)
+
+pub join : (a b : ℕ → ℕ) (edges : ℕ → Type 0) (u m v : ℕ) →
+    Reach a b edges u m → Reach a b edges m v → Reach a b edges u v
+join a b edges u m v front back =
+  (front.0 ++ back.0, append-walk a b edges u m v front.0 back.0 front.1 back.1)
+
+flip-ends : (a b : ℕ → ℕ) (e u v : ℕ) → Ends a b e u v → Ends a b e v u
+flip-ends a b e u v ends = elim ends [
+    inl pair ↦ inr (pair.1, pair.0)
+  | inr pair ↦ inl (pair.1, pair.0)
+  ]
+
+-- A two-hop witness rules out two distinct parallel conducting cables.
+pub parallel : (a b : ℕ → ℕ) (edges : ℕ → Type 0) (u v e f : ℕ) →
+    Forest a b edges → edges e → edges f → Ends a b e u v → Ends a b f u v → f ≡ e
+parallel a b edges u v e f forest first second outward other = compare (eqb f e) refl
+  where
+    compare : (test : Bool) → eqb f e ≡ test → f ≡ e
+    compare true equal = grind_qf
+    compare false different =
+      let apart = (eqb-eq-false_iff f e).0 different in
+      let distinct : Distinct [ e, f ] = ((apart, refl), (refl, refl)) in
+      let loop : Walk a b edges u u [ e, f ] =
+          (v, first, outward, (u, second, flip-ends a b f u v other, refl)) in
+      absurd (forest u u e [ f ] distinct loop refl)
+
+-- Reversing traversal preserves the same physical cable at every hop.
+pub reverse-walk : (a b : ℕ → ℕ) (edges : ℕ → Type 0) (u v : ℕ) (es : List ℕ) →
+    Walk a b edges u v es → Reach a b edges v u
+reverse-walk a b edges u v [] path = ([], sym path)
+reverse-walk a b edges u v (e ∷ es) path =
+  let (m, up, ends, rest) = path in
+  join a b edges v m u (reverse-walk a b edges m v es rest)
+    ([ e ], (u, up, flip-ends a b e u m ends, refl))
+
+-- Restoring the base cables lifts their concrete walks unchanged.
+restore : (a b : ℕ → ℕ) (base active : ℕ → Type 0) → ((e : ℕ) → base e → active e) →
+    (u v : ℕ) (es : List ℕ) → Walk a b base u v es → Walk a b active u v es
+restore a b base active opened u v [] path = path
+restore a b base active opened u v (e ∷ es) path =
+  let (m, old, ends, rest) = path in
+  (m, opened e old, ends, restore a b base active opened m v es rest)
+
+-- Component witnesses refer only to the baseline graph. Each bridge
+-- reaches its own endpoint of the cut there, possibly in zero hops.
+abbrev pub Anchored : (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → Type 0) → (ℕ → Type 0) → ℕ → Type 0
+Anchored a b base member spare = (u : ℕ) → member u →
+    Reach a b base u (a spare) ⊎ Reach a b base u (b spare)
+
+to-first : (a b : ℕ → ℕ) (base active member : ℕ → Type 0) (spare : ℕ) →
+    Anchored a b base member spare → ((e : ℕ) → base e → active e) → active spare →
+    (u : ℕ) → member u → Reach a b active u (a spare)
+to-first a b base active member spare components opened link u bridge =
+  elim (components u bridge) [
+    inl left ↦ (left.0, restore a b base active opened u (a spare) left.0 left.1)
+  | inr right ↦ join a b active u (b spare) (a spare)
+      (right.0, restore a b base active opened u (b spare) right.0 right.1)
+      ([ spare ], (a spare, link, inr (refl, refl), refl))
+  ]
+
+abbrev pub Connected : (ℕ → ℕ) → (ℕ → ℕ) → (ℕ → Type 0) → (ℕ → Type 0) → Type 0
+Connected a b edges member = (u v : ℕ) → member u → member v → Reach a b edges u v
+
+-- Once both ends of every base cable and the spare are forwarding,
+-- construct a finite active walk between any pair of member vertices.
+-- This is conditional on restoration, with no timing or fairness claim.
+pub connected : (a b : ℕ → ℕ) (base member : ℕ → Type 0) (spare : ℕ)
+    (present near far : ℕ → Bool) → Anchored a b base member spare →
+    ((e : ℕ) → base e → Conducts present near far e) → Conducts present near far spare →
+    Connected a b (Conducts present near far) member
+connected a b base member spare present near far components opened link u v first second =
+  let active = Conducts present near far in
+  let route = to-first a b base active member spare components opened link in
+  let (es, back) = route v second in
+  join a b active u (a spare) v (route u first)
+    (reverse-walk a b active v (a spare) es back)

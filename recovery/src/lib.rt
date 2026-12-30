@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Observers for a stable pair of Forward Delays and a physical cable.
+#![total]
+
+pub fn active(up: bool, left: bool, right: bool) -> bool
+    ensures { result ≡ specs.active up left right }
+{
+    up && left && right
+}
+
+pub fn fallback(start: u64) -> Option<u64>
+    ensures { result ≡ specs.fallback start }
+{
+    timers::deadline(start, 7680)
+}

@@ -68,7 +68,7 @@ func run(d *driver, name, replay string, budget, count int, seed uint64) error {
 }
 
 func main() {
-	mode := flag.String("mode", "static", "static, timed, fsm, topology, faults, rstp, rstp-timed or migration")
+	mode := flag.String("mode", "static", "static, timed, fsm, topology, faults, rstp, rstp-timed, migration or recovery")
 	name := flag.String("case", "", "pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup, topology link-cut, root-loss and tcn-retry, faults drop, duplicate, delay, reorder, restart, partition and mixed, rstp-timed single-link, root-loss, delayed and lost-hellos")
 	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN (delivery), tick@tN (timer), tick@dN/tick@uN (link down/up), or JSON trace path in faults mode")
 	save := flag.String("save", "", "write one fault plan to a new JSON file")
@@ -88,6 +88,12 @@ func main() {
 		d, err = openDriver()
 		if err == nil {
 			switch *mode {
+			case "recovery":
+				if *replay != "" || *name != "" {
+					err = fmt.Errorf("recovery uses -random and -seed")
+				} else {
+					err = runRecovery(d, *count, *seed)
+				}
 			case "migration":
 				if *replay != "" || *name != "" {
 					err = fmt.Errorf("migration uses -random and -seed")

@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
-**v0.9.0** adds [per-port migration](#port-migration), edge ports and BPDU Guard.
+**v0.10.0** adds [conditional proofs for a single link failure](#one-failed-tree-link).
 Classic STP remains the default.
 
 Which of two equal-cost links should a bridge use to reach the root? In the
@@ -53,11 +53,29 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use the matching v0.9.0 driver for all modes.
+Use the matching v0.10.0 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget
 returns a failure with a replay prefix.
+
+## One failed tree link
+
+```sh
+go run ./sim -mode recovery -random 1000 -seed 1
+```
+
+The [new proofs](PROOFS.md#conditional-recovery) separate two questions.
+A cut forest with one spare joining the two sides cannot form a forwarding
+cycle while only those cables can carry traffic. Connectivity follows
+after two Forward Delays **if** the required ports start together, retain
+eligible roles and fresh observations, and process the specified gate
+steps on time. The clock starts at that reset. The theorem does not bound
+the time to elect roles after a fault.
+
+In the sampled rings the longest observed restoration took **7,683 ticks
+from the cut** and **7,680 from the last role change**. A tick is 1/256 s.
+These measurements apply to the tested schedules.
 
 ## Port migration
 

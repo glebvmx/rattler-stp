@@ -1,0 +1,110 @@
+-- SPDX-License-Identifier: Apache-2.0
+from std.Path use subst
+from RattleGenerated.Prelude use Bool, Some, true, false, ℕ, ◌≡◌, ◌≢◌, ◌+◌, ◌<◌, ◌≤◌
+from std.List use List, [], ◌∷◌
+from Rattle.gate.types use Gate
+from Rattle.gate.specs use forward, stopped, running
+from Rattle.rstime.specs use drive
+from Rattle.recovery.specs use active, fallback
+from Rattle.recovery.crate.proofs.Cut use Conducts, Anchored, Connected, connected
+
+pub physical : (up left right : ℕ → Bool) (e : ℕ) →
+    active (up e) (left e) (right e) ≡ true → Conducts up left right e
+physical up left right e on = (grind_qf, grind_qf, grind_qf)
+
+pub blocked : (old next : Gate) (r now end : ℕ) (reset sync ack : Bool) →
+    r ≢ 1 → r ≢ 2 → drive old r true end reset sync ack now ≡ Some next → forward next ≡ false
+blocked old next r now end reset sync ack other losing step = grind_qf
+
+pub synced : (old next : Gate) (r now end : ℕ) (ack : Bool) →
+    r ≢ 1 → drive old r true end true true ack now ≡ Some next → forward next ≡ false
+synced old next r now end ack other step = grind_qf
+
+pub handshake : (old : Gate) (s received agreed first second delta : ℕ) →
+    s ≤ received → received ≤ s + delta → received ≤ agreed → agreed ≤ received + delta →
+    received < first → agreed < second →
+    (drive old 1 true first true true false received ≡ Some (stopped 4)) ×
+    (drive (stopped 1) 2 true second false false true agreed ≡ Some (stopped 4)) ×
+    (agreed ≤ s + delta + delta)
+handshake old s received agreed first second delta sent once after twice peer echo =
+    (grind_qf, grind_qf, grind_qf)
+
+-- An arbitrary finite number of intervening successful gate calls.
+-- Each observation supplies its own still-live expiry. No assumption
+-- requires one three-Hello lifetime to last an entire Forward Delay.
+abbrev pub Between : ℕ → ℕ → ℕ → Gate → Gate → List ℕ → Type 0
+Between r lo hi old next [] = old ≡ next
+Between r lo hi old next (t ∷ rest) =
+    (end : ℕ) × (mid : Gate) × (lo ≤ t) × (t < hi) × (t < end) ×
+    (drive old r true end false false false t ≡ Some mid) × Between r t hi mid next rest
+
+pub unchanged : (phase r start lo : ℕ) (g : Gate) (ticks : List ℕ) →
+    1 ≤ r → r ≤ 2 → 2 ≤ phase → phase ≤ 3 →
+    Between r lo (start + 3840) (running phase start 3840) g ticks →
+    g ≡ running phase start 3840
+unchanged phase r start lo g [] low high early late path = grind_qf
+unchanged phase r start lo g (t ∷ rest) low high early late path =
+    let (end, mid, prior, before, fresh, step, tail) = path in
+    let fixed : mid ≡ running phase start 3840 = grind_qf in
+    unchanged phase r start t g rest low high early late
+        (subst (λ gate. Between r t (start + 3840) gate g rest) fixed tail)
+
+-- Two exact deadlines with arbitrary live, stable interleavings. Both
+-- roles are eligible. Neither a new sync nor a matched echo is assumed.
+abbrev pub Slow : ℕ → ℕ → Gate → Gate → List ℕ → List ℕ → Type 0
+Slow r s old final xs ys =
+    (a : ℕ) × (b : ℕ) × (c : ℕ) ×
+    (one : Gate) × (two : Gate) × (three : Gate) × (four : Gate) ×
+    (s < a) × (s + 3840 < b) × (s + 7680 < c) ×
+    (drive old r true a true false false s ≡ Some one) ×
+    Between r s (s + 3840) one two xs ×
+    (drive two r true b false false false (s + 3840) ≡ Some three) ×
+    Between r (s + 3840) (s + 3840 + 3840) three four ys ×
+    (drive four r true c false false false (s + 7680) ≡ Some final)
+
+pub finish : (r s end : ℕ) (old final : Gate) (xs ys : List ℕ) →
+    1 ≤ r → r ≤ 2 → fallback s ≡ Some end → Slow r s old final xs ys →
+    (end ≡ s + 7680) × (forward final ≡ true)
+finish r s end old final xs ys low high bound trace =
+    let (a, b, c, one, two, three, four, live, fresh, last, first, prefix, second, suffix, done) = trace in
+    let initial : one ≡ running 2 s 3840 = grind_qf in
+    let listening = unchanged 2 r s s two xs low high grind_qf grind_qf
+        (subst (λ gate. Between r s (s + 3840) gate two xs) initial prefix) in
+    let middle : three ≡ running 3 (s + 3840) 3840 = grind_qf listening in
+    let learning = unchanged 3 r (s + 3840) (s + 3840) four ys low high grind_qf grind_qf
+        (subst (λ gate. Between r (s + 3840) (s + 3840 + 3840) gate four ys) middle suffix) in
+    (grind_qf, grind_qf learning)
+
+-- Connect the gate trace to the physical graph. The witness contains
+-- inputs and step equations. It never assumes forwarding at the end.
+abbrev pub Witness : ℕ → ℕ → Gate → Type 0
+Witness s end final = (r : ℕ) × (old : Gate) × (xs : List ℕ) × (ys : List ℕ) ×
+    (1 ≤ r) × (r ≤ 2) × (fallback s ≡ Some end) × Slow r s old final xs ys
+
+pub opened : (s end : ℕ) (final : Gate) → Witness s end final → forward final ≡ true
+opened s end final (r, old, xs, ys, low, high, bound, trace) =
+    (finish r s end old final xs ys low high bound trace).1
+
+abbrev pub Restores : (ℕ → Bool) → (ℕ → Gate) → (ℕ → Gate) → ℕ → ℕ → ℕ → Type 0
+Restores up near far s end e = (up e ≡ true) × Witness s end (near e) × Witness s end (far e)
+
+pub link : (up : ℕ → Bool) (near far : ℕ → Gate) (s end e : ℕ) →
+    Restores up near far s end e →
+    Conducts up (λ i. forward (near i)) (λ i. forward (far i)) e
+link up near far s end e (present, first, second) =
+    (present, opened s end (near e) first, opened s end (far e) second)
+
+pub after-window : (a b : ℕ → ℕ) (base member : ℕ → Type 0) (spare s end : ℕ)
+    (up : ℕ → Bool) (near far : ℕ → Gate) →
+    Anchored a b base member spare →
+    ((e : ℕ) → base e → Restores up near far s end e) →
+    Restores up near far s end spare →
+    (end ≡ s + 7680) ×
+    Connected a b (Conducts up (λ i. forward (near i)) (λ i. forward (far i))) member
+after-window a b base member spare s end up near far anchors baseline extra =
+    let (present, left, right) = extra in
+    let (r, old, xs, ys, low, high, bound, trace) = left in
+    (grind_qf bound, connected a b base member spare up (λ i. forward (near i))
+        (λ i. forward (far i)) anchors
+        (λ e old. link up near far s end e (baseline e old))
+        (link up near far s end spare extra))

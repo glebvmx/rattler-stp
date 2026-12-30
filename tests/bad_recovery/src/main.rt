@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. A single forwarding endpoint is sufficient.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    if recovery::active(true, true, false) { 1 } else { 0 }
+}

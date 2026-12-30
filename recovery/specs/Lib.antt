@@ -1,0 +1,9 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use Bool, Option, ℕ, ◌&&◌
+from Rattle.timers.specs use deadline
+
+abbrev pub active : Bool → Bool → Bool → Bool
+active up left right = up && left && right
+
+abbrev pub fallback : ℕ → Option ℕ
+fallback start = deadline start 7680
