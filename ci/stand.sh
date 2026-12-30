@@ -39,16 +39,20 @@ build //codec:bpdu //election:election //:stp //driver:driver
 cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
 (
     cd bazel-bin
-    for crate in codec/bpdu election/election stp driver/driver; do
+    for crate in codec/bpdu election/election stp; do
         for ext in contracts theorem typing; do
             test -s "$crate.$ext"
             sha256sum "$crate.$ext"
         done
     done
+    # A program checks contracts in its theorem and typing in its verdict.
+    test -s driver/driver.theorem
+    test -s driver/driver.verdict
     cmp driver/driver driver/driver.verdict
     test ! -s driver/driver.verdict.axioms
-    sha256sum driver/driver.verdict
+    sha256sum driver/driver.theorem driver/driver.verdict
 ) > "$out/proofs.sha256"
+cmp ci/proofs.sha256 "$out/proofs.sha256"
 for name in bad_cost bad_order bad_wire; do
     log="$out/$name.log"
     if build "//tests/$name:$name" >"$log" 2>&1; then

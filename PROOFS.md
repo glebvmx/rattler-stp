@@ -6,6 +6,29 @@ explorer enumerates a finite transition graph. Test results describe the
 particular inputs exercised. None of the three establishes complete STP
 conformance or general convergence.
 
+## Reference measurements
+
+The [initial implementation](https://github.com/glebvmx/rattler-stp/commit/b626f737494c61781e2eefcc50e23fd94d417835)
+produced these results with control A. Its first stand wrapper stopped after
+the successful Bazel build because it expected two library-only files from
+the driver. The negative controls and Go integration suite ran separately
+against the same driver. The corrected wrapper checks all three libraries'
+contracts, theorem and typing files, plus the program theorem and verdict
+against the [eleven recorded digests](ci/proofs.sha256). Its complete receipt
+is required anew on each release commit.
+
+| FIFO fixture | Reachable states | Transitions | Quiescent states | Maximum BFS depth |
+|---|---:|---:|---:|---:|
+| Pair | 4 | 4 | 1 | 2 |
+| Crossed parallel | 28 | 52 | 2 | 5 |
+| Triangle | 229 | 605 | 5 | 10 |
+
+All eight quiescent states passed the tree and replay checks. Distinct
+histories may retain different neighbor advertisements with the same
+observable tree. The ring, diamond, redundant and isolated examples required
+29, 12, 21 and 0 deliveries. Seeds 1–1000 exercised 158,592 deliveries before
+replay. The three negative fixtures failed at the intended postcondition.
+
 ## AnTT contracts and lemmas
 
 | Claim | Domain and source |
