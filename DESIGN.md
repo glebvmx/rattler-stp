@@ -393,7 +393,8 @@ endpoints must stay disabled. TC, outstanding retries and pending TCA must
 be clear at each checkpoint. Periodic traffic may still be in transit.
 The last check includes all repairs.
 
-Each valid plan runs twice from boot. The printed SHA-256 covers ordered
+Each pass uses a fresh driver process. Its exit status is checked before
+accepting the result. Each valid plan runs twice from boot. The printed SHA-256 covers ordered
 bridge inputs, observed states and actions, then the final snapshot and
 queues. The simulator compares step counts, digests and diagnostics.
 Replay uses the JSON plan, so retaining the seed is optional. Use
@@ -406,6 +407,9 @@ the simulator writes `full.json` under a fresh temporary directory,
 prints the path and tries deleting
 contiguous groups of faults and finally individual faults, keeping the
 graph, checks and times fixed. Only the same diagnostic counts. Invalid
-candidates are discarded. The resulting `minimal.json` is one-deletion
+candidates are discarded only when both passes reject them identically.
+A driver error or a replay discrepancy during reduction leaves the
+confirmed original without publishing a reduced file.
+The resulting `minimal.json` is one-deletion
 minimal under this criterion. A different combination can be shorter.
 The explicit `-save` option writes a successful plan to a new file.

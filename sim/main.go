@@ -80,24 +80,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-save requires -mode faults")
 		os.Exit(2)
 	}
-	d, err := openDriver()
-	if err == nil {
-		switch *mode {
-		case "static":
-			err = run(d, *name, *replay, *budget, *count, *seed)
-		case timers.name:
-			err = timers.run(d, *name, *replay, *budget, *count, *seed)
-		case fsm.name:
-			err = fsm.run(d, *name, *replay, *budget, *count, *seed)
-		case "faults":
-			err = runFaults(d, *name, *replay, *save, *count, *seed)
-		case changes.name:
-			err = changes.run(d, *name, *replay, *budget, *count, *seed)
-		default:
-			err = fmt.Errorf("unknown mode %q", *mode)
-		}
-		if closeErr := d.close(); err == nil {
-			err = closeErr
+	var err error
+	if *mode == "faults" {
+		err = runFaults(driverTrial, *name, *replay, *save, *count, *seed)
+	} else {
+		var d *driver
+		d, err = openDriver()
+		if err == nil {
+			switch *mode {
+			case "static":
+				err = run(d, *name, *replay, *budget, *count, *seed)
+			case timers.name:
+				err = timers.run(d, *name, *replay, *budget, *count, *seed)
+			case fsm.name:
+				err = fsm.run(d, *name, *replay, *budget, *count, *seed)
+			case changes.name:
+				err = changes.run(d, *name, *replay, *budget, *count, *seed)
+			default:
+				err = fmt.Errorf("unknown mode %q", *mode)
+			}
+			if closeErr := d.close(); err == nil {
+				err = closeErr
+			}
 		}
 	}
 	if err != nil {

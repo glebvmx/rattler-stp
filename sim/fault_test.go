@@ -29,7 +29,7 @@ func TestFaultInterrupted(t *testing.T) {
 	// A repeatable status 1 from the driver on Start hides the bad tail.
 	reject := bytes.Repeat([]byte{0, 0, 0, 1, 1}, 32)
 	d := &driver{in: faultSink{io.Discard}, out: io.NopCloser(bytes.NewReader(reject))}
-	if err := runFaults(d, "", path, "", 0, 0); !errors.Is(err, invalid) {
+	if err := runFaults(d.executeFaults, "", path, "", 0, 0); !errors.Is(err, invalid) {
 		t.Fatal(err)
 	}
 	// A failed checkpoint from the first pass must not escape if replay
@@ -43,12 +43,36 @@ func TestFaultInterrupted(t *testing.T) {
 			}
 			return faultResult{}, problem
 		})
-		if _, err := trial.check(p); calls != 2 || err == nil || problem != nil && !errors.Is(err, problem) {
+		if _, err := trial.check(p); calls != 2 || err == nil || errors.Is(err, badPlan) || problem == io.ErrUnexpectedEOF && !errors.Is(err, problem) {
 			t.Fatalf("second pass %v: calls=%d err=%v", problem, calls, err)
 		}
 	}
 	if paths, err := filepath.Glob(filepath.Join(dir, "rattler-stp-failure-*")); err != nil || len(paths) != 0 {
 		t.Fatal("saved incomplete plan", paths, err)
+	}
+}
+
+func TestFaultReductionInterrupted(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	p := faultPlan{Version: 1, Case: "pair", Until: 20, Faults: []fault{{1, "duplicate", 0, 0}}}
+	candidates := 0
+	trial := faultTrial(func(q faultPlan) (faultResult, error) {
+		if len(q.Faults) == 0 {
+			candidates++
+			if candidates == 2 {
+				return faultResult{}, badPlan
+			}
+		}
+		return faultResult{steps: 5, digest: "stable", failure: "checkpoint 20"}, nil
+	})
+	_, err := trial.check(p)
+	if err == nil || !strings.Contains(err.Error(), "reduction interrupted") || candidates != 2 {
+		t.Fatalf("trials=%d err=%v", candidates, err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "rattler-stp-failure-*", "*.json"))
+	if err != nil || len(files) != 1 || filepath.Base(files[0]) != "full.json" {
+		t.Fatal(files, err)
 	}
 }
 
@@ -122,24 +146,44 @@ func TestFaultDriver(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration requires STP_DRIVER")
 	}
-	d, err := openDriver()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := d.close(); err != nil {
-			t.Error(err)
+	trial := faultTrial(driverTrial)
+	t.Run("exit", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("TMPDIR", dir)
+		t.Setenv("STP_UNDER_TEST", os.Getenv("STP_DRIVER"))
+		wrapper := filepath.Join(dir, "driver")
+		if err := os.WriteFile(wrapper, []byte("#!/bin/sh\n\"$STP_UNDER_TEST\" || exit $?\nexit 7\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("STP_DRIVER", wrapper)
+		path := filepath.Join(dir, "out.json")
+		err := runFaults(trial, "mixed", "", path, 0, 0)
+		if err == nil || !strings.Contains(err.Error(), "exit status 7") {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("saved before driver exit", err)
+		}
+		if err := writeFaultPlan(path, faultPlan{Version: 1, Case: "pair", Until: 1}); err != nil {
+			t.Fatal(err)
+		}
+		err = runFaults(trial, "", path, "", 0, 0)
+		if err == nil || !strings.Contains(err.Error(), "exit status 7") {
+			t.Fatal(err)
+		}
+		if paths, err := filepath.Glob(filepath.Join(dir, "rattler-stp-failure-*")); err != nil || len(paths) != 0 {
+			t.Fatal(paths, err)
 		}
 	})
 	t.Run("trace", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "mixed.json")
-		if err := runFaults(d, "mixed", "", path, 0, 0); err != nil {
+		if err := runFaults(trial, "mixed", "", path, 0, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := runFaults(d, "", path, "", 0, 0); err != nil {
+		if err := runFaults(trial, "", path, "", 0, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := runFaults(d, "", "", path, 1, 2); !errors.Is(err, os.ErrExist) {
+		if err := runFaults(trial, "", "", path, 1, 2); !errors.Is(err, os.ErrExist) {
 			t.Fatal("witness overwritten", err)
 		}
 	})
@@ -160,7 +204,7 @@ func TestFaultDriver(t *testing.T) {
 				if err := writeFaultPlan(path, p); err != nil {
 					t.Fatal(err)
 				}
-				if err := runFaults(d, "", path, "", 0, 0); !errors.Is(err, badPlan) {
+				if err := runFaults(trial, "", path, "", 0, 0); !errors.Is(err, badPlan) {
 					t.Errorf("checks %v faults %v: %v", checks, ops, err)
 				}
 			}
@@ -181,7 +225,7 @@ func TestFaultDriver(t *testing.T) {
 		if err := writeFaultPlan(in, p); err != nil {
 			t.Fatal(err)
 		}
-		err := runFaults(d, "", in, "", 0, 0)
+		err := runFaults(trial, "", in, "", 0, 0)
 		if err == nil || !strings.Contains(err.Error(), "reduced 3 to 1 faults") {
 			t.Fatalf("missing reduction: %v", err)
 		}
@@ -194,18 +238,18 @@ func TestFaultDriver(t *testing.T) {
 			if err != nil || !slices.Equal(q.Faults, want) {
 				t.Fatal(q, err)
 			}
-			got, err := faultTrial(d.executeFaults).replay(q)
+			got, err := trial.replay(q)
 			if err != nil || !strings.Contains(got.failure, "checkpoint 30001:") {
 				t.Fatal("failed to reproduce checkpoint", got, err)
 			}
 		}
 		p.Faults = nil
-		if got, err := faultTrial(d.executeFaults).replay(p); err != nil || got.failure != "" {
+		if got, err := trial.replay(p); err != nil || got.failure != "" {
 			t.Fatal("baseline failed", got, err)
 		}
 	})
 	t.Run("campaign", func(t *testing.T) {
-		if err := runFaults(d, "", "", "", 1000, 1); err != nil {
+		if err := runFaults(trial, "", "", "", 1000, 1); err != nil {
 			t.Fatal(err)
 		}
 	})

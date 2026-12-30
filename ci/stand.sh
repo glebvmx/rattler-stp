@@ -75,10 +75,10 @@ done
 grep -qx "timed random cases=1000 first_seed=1 events=796897 replay=ok" "$out/tests.log"
 grep -qx "fsm random cases=1000 first_seed=1 events=1433919 replay=ok" "$out/tests.log"
 grep -qx "topology random cases=1000 first_seed=1 events=1739164 replay=ok" "$out/tests.log"
-for t in Bounds Packets Examples Forest CrossedLinks Trace TraceInvalid Interrupted Driver; do
+for t in Bounds Packets Examples Forest CrossedLinks Trace TraceInvalid Interrupted ReductionInterrupted Driver; do
     grep -q -- "--- PASS: TestFault$t " "$out/tests.log"
 done
-for t in trace invalid reduce campaign; do
+for t in trace invalid exit reduce campaign; do
     grep -q -- "--- PASS: TestFaultDriver/$t " "$out/tests.log"
 done
 for name in drop duplicate delay reorder restart partition mixed; do

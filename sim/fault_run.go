@@ -58,7 +58,7 @@ func (trial faultTrial) check(p faultPlan) (faultResult, error) {
 	return result, nil
 }
 
-func runFaults(d *driver, name, replay, save string, count int, seed uint64) error {
+func runFaults(trial faultTrial, name, replay, save string, count int, seed uint64) error {
 	if name != "" && replay != "" {
 		return errors.New("choose either -case or -replay")
 	}
@@ -70,7 +70,7 @@ func runFaults(d *driver, name, replay, save string, count int, seed uint64) err
 		return errors.New("invalid random seed range")
 	}
 	runOne := func(label string, p faultPlan) (int, error) {
-		result, err := faultTrial(d.executeFaults).check(p)
+		result, err := trial.check(p)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", label, err)
 		}

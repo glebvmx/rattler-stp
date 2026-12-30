@@ -270,14 +270,39 @@ func (d *driver) executeFaults(p faultPlan) (faultResult, error) {
 // A non-nil error means the run could not validate the entire plan.
 type faultTrial func(faultPlan) (faultResult, error)
 
-func (trial faultTrial) replay(p faultPlan) (faultResult, error) {
-	a, err := trial(p)
+// Each pass owns its process. Correct response bytes alone cannot establish
+// success until the driver has also completed its EOF handling.
+func driverTrial(p faultPlan) (faultResult, error) {
+	d, err := openDriver()
 	if err != nil {
 		return faultResult{}, err
 	}
-	b, err := trial(p)
-	if err != nil {
-		return faultResult{}, fmt.Errorf("second run: %w", err)
+	r, err := d.executeFaults(p)
+	if exit := d.close(); exit != nil {
+		if err != nil {
+			return faultResult{}, fmt.Errorf("driver exit: %w (run: %v)", exit, err)
+		}
+		return faultResult{}, fmt.Errorf("driver exit: %w", exit)
+	}
+	return r, err
+}
+
+func (trial faultTrial) replay(p faultPlan) (faultResult, error) {
+	a, first := trial(p)
+	if first != nil && !errors.Is(first, badPlan) {
+		return faultResult{}, first
+	}
+	b, second := trial(p)
+	if second != nil && !errors.Is(second, badPlan) {
+		return faultResult{}, fmt.Errorf("second run: %w", second)
+	}
+	// Only matching rejections are ordinary invalid reduction candidates.
+	// A mismatch here invalidates the reduction itself.
+	if first != nil || second != nil {
+		if first != nil && second != nil && first.Error() == second.Error() {
+			return faultResult{}, first
+		}
+		return faultResult{}, fmt.Errorf("fault replay diverged: %v vs %v", first, second)
 	}
 	if a != b {
 		return faultResult{}, fmt.Errorf("fault replay diverged: %v vs %v", a, b)
