@@ -8,14 +8,12 @@ conformance or general convergence.
 
 ## Reference measurements
 
-The [initial implementation](https://github.com/glebvmx/rattler-stp/commit/b626f737494c61781e2eefcc50e23fd94d417835)
-produced these results with control A. Its first stand wrapper stopped after
-the successful Bazel build because it expected two library-only files from
-the driver. The negative controls and Go integration suite ran separately
-against the same driver. The corrected wrapper checks all three libraries'
-contracts, theorem and typing files, plus the program theorem and verdict
-against the [eleven recorded digests](ci/proofs.sha256). Its complete receipt
-is required anew on each release commit.
+The stand uses control A. It checks the contracts, theorem and typing files
+of five libraries and the theorem and verdict of the program against
+[17 digests](ci/proofs.sha256). The first nine library digests match the
+[static release](https://github.com/glebvmx/rattler-stp/blob/v0.1.0/ci/proofs.sha256).
+The receipt identifies the exact commit tested. Digest counts describe build
+artifacts. A single file can contain several theorems.
 
 | FIFO fixture | Reachable states | Transitions | Quiescent states | Maximum BFS depth |
 |---|---:|---:|---:|---:|
@@ -27,7 +25,19 @@ All eight quiescent states passed the tree and replay checks. Distinct
 histories may retain different neighbor advertisements with the same
 observable tree. The ring, diamond, redundant and isolated examples required
 29, 12, 21 and 0 deliveries. Seeds 1–1000 exercised 158,592 deliveries before
-replay. The three negative fixtures failed at the intended postcondition.
+replay.
+
+| Timed fixture through tick 1152 | Reachable states | Transitions | Horizon states | Maximum BFS depth |
+|---|---:|---:|---:|---:|
+| Pair | 12 | 12 | 1 | 10 |
+| Crossed parallel | 30 | 49 | 1 | 15 |
+| Triangle | 101 | 252 | 1 | 27 |
+
+Each horizon state passed the tree check and replay. The timed simulations
+continue through tick 7808. The two scenarios with interrupted delivery
+exercise 48 events for `root-timeout` and 63 for `backup`. These counts
+exclude the initial Start calls and the second run used for replay. The
+1,000 timed networks for seeds 1–1000 produced 796,897 events before replay.
 
 ## AnTT contracts and lemmas
 
@@ -40,6 +50,20 @@ replay. The three negative fixtures failed at the intended postcondition.
 | Unique root port | [Selection](election/proofs/Selection.antt), any two minima have equal vectors. Distinct receiving Port IDs make the winning index unique |
 | Checked cost | [Order](election/proofs/Order.antt), a representable sum is exact, an excessive sum yields None, adding positive cost strictly increases the path metric |
 | BPDU round trip | [roundtrip](codec/proofs/Lib.antt), for every [Valid](codec/specs/Lib.antt) value, decoding the encoded message yields that value |
+| Clock and arithmetic | [Time](timers/proofs/Time.antt) covers monotone admission, skipped and simultaneous deadlines, overflow, exact age boundaries and transit age |
+| Refresh and rescheduling | [Schedule](timed/proofs/Schedule.antt) covers repeated priority, record replacement and earliest deadline. [Time](timers/proofs/Time.antt) covers preserving age under a change to Max Age |
+| Re-election | [Timed selection](timed/proofs/Selection.antt) proves that removing any expired record preserves the result, including cost errors, and reduces the winner to election over eligible vectors |
+| State returned by step | [Timed transition](timed/src/lib.rt) guarantees monotone time and preservation of the input state on failure |
+
+The [timer contracts](timers/src/lib.rt) use mathematical naturals with
+explicit representability checks. The earliest-deadline lemma holds at every
+tick. It identifies when all active timers are still in the future. The
+[loop invariants](timed/proofs/Invariants.antt) connect the executable scans
+to that model and the live projection. The timed `selected` lemma consumes
+the same `elect` equation established by the election library's `minimum`
+lemma. These proofs are checked within their respective libraries. They
+cover election on a snapshot. The event sequence producing that snapshot,
+including Hold coalescing and switching timer profiles, is tested separately.
 
 The [executable comparison, election and cost functions](election/src/lib.rt)
 have postconditions in terms of the [model](election/specs/Lib.antt).
@@ -70,9 +94,17 @@ a timeout gives no proof result.
 [Search](sim/search.go) starts all bridges and explores each possible next
 nonempty directed FIFO queue in the pair, crossed parallel and triangle
 [fixtures](sim/network.go). The state key includes each port record, root,
-cost, roles and every ordered queue. Time has no effect in this release.
+cost, roles and every ordered queue. Time has no effect in static mode.
 Reachable terminal states must satisfy the oracle and replay checks. One
 predecessor per visited state supplies a shortest replay prefix.
+
+The [timed search](sim/temporal.go) also records local and global clocks,
+active profiles, deadlines, pending flags, and delivery times. It follows
+the [scheduler](sim/schedule.go) with one tick per hop, timers first in
+bridge index order, then all choices of simultaneous FIFO heads. It stops
+when nothing else is due through tick 1152. Future Hello events remain
+scheduled. No arbitrary link delays or permutations of timer order are
+included. The two silence windows are separate tests.
 
 The default limit is 100,000 states per fixture. Exceeding it is an incomplete
 check and returns an error. This search does not quantify over other graphs,
@@ -90,8 +122,22 @@ connected weighted graphs of 2–32 bridges. The initial seed is 1.
 For each settled graph the [oracle](sim/oracle.go) checks the minimum bridge
 ID, receive-weighted distances, parent ports and exactly one designated
 endpoint per link. Connectivity and exactly N−1 active edges establish that
-this particular forwarding multigraph is a tree. Replay checks that previously
-delivered messages cause no change when reapplied to the final snapshot.
+this particular forwarding multigraph is a tree. Static replay reapplies
+delivered messages to the settled snapshot and checks for no change.
+
+[Timed replay](sim/schedule_test.go) runs the same choices from boot and
+compares affected states and ordered transmissions at each event. The
+timed graph tests check settled snapshots with the independent oracle.
+In `root-timeout` and `backup`, channel 0 suppresses sends in [1536, 7168).
+The last successful Hello reaches the receiver at tick 1025. Targeted
+checks cover the instant before and at expiry (6145), the end of the gap,
+and recovery. [Driver tests](sim/timed_driver_test.go) also isolate backup
+promotion without a simultaneous refresh, change the active timer profile,
+and probe overflow, invalid inputs and exact timer boundaries.
+
+Six negative controls deliberately make false claims about cost, tie-breaking,
+byte order, deadline overflow, the Max Age boundary and a stale winner.
+Each must fail at its own postcondition.
 
 ## Verification
 

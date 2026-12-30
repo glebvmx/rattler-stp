@@ -62,11 +62,11 @@ go test -timeout=20m -count=1 -v ./sim | tee "$out/tests.log"
 for t in codec configuration local_tie overflow budget networks; do
     grep -q -- "--- PASS: TestRattler/$t " "$out/tests.log"
 done
-grep -q '^random cases=1000 first_seed=1 .* replay=ok$' "$out/tests.log"
+grep -qx "random cases=1000 first_seed=1 deliveries=158592 replay=ok" "$out/tests.log"
 for t in TimedWire TimedSchedule TimedDriver TimedNetworks; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done
-grep -q '^timed random cases=1000 first_seed=1 .* replay=ok$' "$out/tests.log"
+grep -qx "timed random cases=1000 first_seed=1 events=796897 replay=ok" "$out/tests.log"
 for name in pair parallel triangle; do
     grep -q "^timed $name horizon=1152 states=.* replay=ok$" "$out/tests.log"
 done

@@ -8,14 +8,21 @@ Which of two equal-cost links should a bridge use to reach the root? In the
 A second fixture delivers the same sender information to two local ports and
 forces the final tie-break.
 
-This research library implements the static election rules of classic
-IEEE 802.1D-1998 in [Rattler](https://github.com/glebvmx/rattler).
-AnTT checks contracts for the priority order, selection, arithmetic and
-Configuration BPDU codec. A Go simulator drives the Rattler code and compares
-settled networks with an independent shortest-path calculation.
+What happens when the preferred link stops delivering BPDUs? The timed
+`backup` case keeps the other link alive. At tick 6145 the old information
+expires, the receiving bridge switches ports and keeps the same root.
+It switches back when the preferred path returns.
 
-**Research use only.** There is no forwarding daemon. Timers, topology changes,
-transient loop freedom and a general proof of convergence remain open.
+This research library models classic IEEE 802.1D-1998 in
+[Rattler](https://github.com/glebvmx/rattler). Both the [static](src/lib.rt)
+and [timed](timed/src/lib.rt) APIs take explicit events. A Go simulator
+drives the verified executable and compares settled networks with an
+independent shortest-path calculation. [AnTT coverage](PROOFS.md) includes
+order, election, checked arithmetic, BPDU encoding and timer properties.
+
+**Research use only.** Port state transitions, topology change notifications,
+transient loop freedom and general convergence remain open. The project
+does not control a switch.
 
 ## Run the example
 
@@ -33,6 +40,21 @@ The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget
 returns a failure with a replay prefix.
+
+## Run with timers
+
+```sh
+go run ./sim -mode timed -case backup
+go run ./sim -mode timed -case root-timeout
+go run ./sim -mode timed -case pair -replay 1@c1,1@c0,256@t0
+go run ./sim -mode timed -random 1000 -seed 1
+```
+
+One tick is 1/256 second. A trace entry such as `1@c1` delivers channel 1
+at tick 1. `256@t0` advances bridge 0 to a timer deadline. Pass the printed
+trace or a prefix to `-replay` with the same case. With no case selected,
+the timed search covers three fixtures through tick 1152. Simulations run
+through tick 7808. Periodic Hello messages keep the network active.
 
 ## Build and check
 
