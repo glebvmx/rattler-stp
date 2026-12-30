@@ -219,6 +219,48 @@ func TestTimedDriver(t *testing.T) {
 			t.Fatalf("failed to restore local timers %+v", b)
 		}
 	})
+	t.Run("profile_changes", func(t *testing.T) {
+		// Exercise both directions of a change, including immediate expiry.
+		// Compute the backup deadline directly from the original arrival.
+		limits := []uint16{1536, 5120, 6144, 10240}
+		for _, old := range limits {
+			primary := initialFrame
+			be.PutUint64(primary[5:], 1)
+			be.PutUint64(primary[17:], 1)
+			be.PutUint16(primary[29:], old)
+			be.PutUint16(primary[31:], 256)
+			be.PutUint16(primary[33:], 7680)
+			receiver := newTimed(bridge{id: 3, ports: []port{{id: p, cost: 1}, {id: q, cost: 1}}})
+			b, _ := apply(t, receiver, event{kind: start})
+			b, _ = apply(t, b, event{receive, 1, p, primary[:]})
+			for _, age := range []uint16{0, old - 20} {
+				backup := primary
+				be.PutUint32(backup[13:], 1)
+				be.PutUint64(backup[17:], 2)
+				be.PutUint16(backup[27:], age)
+				withBackup, _ := apply(t, b, event{receive, 2, q, backup[:]})
+				for _, limit := range limits {
+					refresh := primary
+					be.PutUint16(refresh[29:], limit)
+					next, _ := apply(t, withBackup, event{receive, 10, p, refresh[:]})
+					var want uint64
+					if int(age)+8 < int(limit) {
+						want = 2 + uint64(limit) - uint64(age)
+					}
+					if next.timers[1].expires != want || next.ports[1].present != (want != 0) ||
+						next.maxAge != limit || next.timers[0].expires != 10+uint64(limit) ||
+						(next.roles[1] == blocked) != (want != 0) {
+						t.Fatalf("Max Age %d to %d, age %d, want backup deadline %d, got %+v", old, limit, age, want, next)
+					}
+					// A returned state must itself be a valid input at this tick.
+					same, tx := apply(t, next, event{kind: advance, now: 10})
+					if !reflect.DeepEqual(next, same) || len(tx) != 0 {
+						t.Fatalf("zero-duration advance changed state %+v to %+v", next, same)
+					}
+				}
+			}
+		}
+	})
 	t.Run("backup", func(t *testing.T) {
 		b, _ := apply(t, two, event{kind: start})
 		b, _ = apply(t, b, event{receive, 1, p, initialFrame[:]})

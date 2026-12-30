@@ -85,8 +85,10 @@ advertisement. An inferior advertisement there triggers a reply subject to Hold.
 The timed model accepts timer profiles satisfying table 8-3 and
 `2 × (Hello + 1 s) ≤ Max Age ≤ 2 × (Forward Delay − 1 s)`. The standalone
 wire codec accepts a wider domain. Accepted updates on the elected root port
-provide the active profile. When limits differ the bridge first elects
-using the proposed priority fields. This lets it calculate the new
+provide the active profile. The bridge first elects using the proposed
+priority fields. Even when both advertisements have the same Max Age, a
+returned local BPDU can cause a transition to the local root profile.
+Using the elected profile lets the bridge calculate the new
 deadline directly with the applicable limit, even near the end of the
 clock range. A change to Max Age adjusts every other Message Age timer
 without resetting its age. A newly promoted backup uses the active bridge

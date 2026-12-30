@@ -132,8 +132,11 @@ In `root-timeout` and `backup`, channel 0 suppresses sends in [1536, 7168).
 The last successful Hello reaches the receiver at tick 1025. Targeted
 checks cover the instant before and at expiry (6145), the end of the gap,
 and recovery. [Driver tests](sim/timed_driver_test.go) also isolate backup
-promotion without a simultaneous refresh, change the active timer profile,
-and probe overflow, invalid inputs and exact timer boundaries.
+promotion without a simultaneous refresh, probe genuine and spurious
+overflow near the clock limit and exercise returned local BPDUs. A matrix
+of four old limits, four new limits and two initial ages checks 32 changes
+against the backup's original arrival tick. Each resulting state is fed
+back into the driver at the same tick to check that it remains usable.
 
 Six negative controls deliberately make false claims about cost, tie-breaking,
 byte order, deadline overflow, the Max Age boundary and a stale winner.
