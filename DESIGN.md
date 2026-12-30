@@ -393,8 +393,11 @@ endpoints must stay disabled. TC, outstanding retries and pending TCA must
 be clear at each checkpoint. Periodic traffic may still be in transit.
 The last check includes all repairs.
 
-Each pass uses a fresh driver process. Its exit status is checked before
-accepting the result. Each valid plan runs twice from boot. The printed SHA-256 covers ordered
+Each pass uses a fresh process of the trusted, terminating stand driver.
+After closing the request stream, the simulator requires immediate EOF
+on the response stream and a successful process exit. A process that
+hangs requires an external timeout, as in the stand test suite.
+Each valid plan runs twice from boot. The printed SHA-256 covers ordered
 bridge inputs, observed states and actions, then the final snapshot and
 queues. The simulator compares step counts, digests and diagnostics.
 Replay uses the JSON plan, so retaining the seed is optional. Use

@@ -78,7 +78,7 @@ grep -qx "topology random cases=1000 first_seed=1 events=1739164 replay=ok" "$ou
 for t in Bounds Packets Examples Forest CrossedLinks Trace TraceInvalid Interrupted ReductionInterrupted Driver; do
     grep -q -- "--- PASS: TestFault$t " "$out/tests.log"
 done
-for t in trace invalid exit reduce campaign; do
+for t in trace invalid exit trailer reduce campaign; do
     grep -q -- "--- PASS: TestFaultDriver/$t " "$out/tests.log"
 done
 for name in drop duplicate delay reorder restart partition mixed; do

@@ -96,9 +96,20 @@ func openDriver() (*driver, error) {
 }
 
 func (d *driver) close() error {
-	d.in.Close()
-	d.out.Close()
-	return d.cmd.Wait()
+	// Every complete exchange consumed exactly one reply. After the
+	// request stream ends, only a clean EOF and successful exit are valid.
+	inputErr := d.in.Close()
+	var extra [1]byte
+	n, outputErr := io.ReadFull(d.out, extra[:])
+	if n != 0 {
+		outputErr = errors.New("trailing driver data")
+	} else if outputErr == io.EOF {
+		outputErr = nil
+	}
+	// Stop reading at the first extra byte, and always reap the process.
+	closeErr := d.out.Close()
+	waitErr := d.cmd.Wait()
+	return errors.Join(inputErr, outputErr, closeErr, waitErr)
 }
 
 var be = binary.BigEndian

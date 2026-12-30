@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -147,6 +148,38 @@ func TestFaultDriver(t *testing.T) {
 		t.Skip("integration requires STP_DRIVER")
 	}
 	trial := faultTrial(driverTrial)
+	t.Run("trailer", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("TMPDIR", dir)
+		t.Setenv("STP_UNDER_TEST", os.Getenv("STP_DRIVER"))
+		// The isolated bridge through tick 1 issues exactly one Start.
+		// Feed just that request to the real driver and append a byte
+		// to its response before delivering both in a single short write.
+		b := newChange(newTopology(1).initial[0])
+		t.Setenv("STP_REQUEST_SIZE", strconv.Itoa(4+len(b.appendTimedState(nil))+13))
+		wrapper := filepath.Join(dir, "driver")
+		const extra = `#!/bin/sh
+set -eu
+head -c "$STP_REQUEST_SIZE" | "$STP_UNDER_TEST" >"$TMPDIR/reply"
+printf x >>"$TMPDIR/reply"
+cat "$TMPDIR/reply"
+`
+		if err := os.WriteFile(wrapper, []byte(extra), 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("STP_DRIVER", wrapper)
+		in, out := filepath.Join(dir, "isolated.json"), filepath.Join(dir, "out.json")
+		if err := writeFaultPlan(in, faultPlan{Version: 1, Case: "isolated", Until: 1}); err != nil {
+			t.Fatal(err)
+		}
+		err := runFaults(trial, "", in, out, 0, 0)
+		if err == nil || !strings.Contains(err.Error(), "trailing driver data") {
+			t.Fatal("accepted extra data", err)
+		}
+		if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("unexpected saved plan", err)
+		}
+	})
 	t.Run("exit", func(t *testing.T) {
 		dir := t.TempDir()
 		t.Setenv("TMPDIR", dir)
