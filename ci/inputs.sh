@@ -1,8 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Sourced by the stand and release consumer under set -euo pipefail.
+check_tracked() (
+    # Reject skip-worktree and assume-unchanged, including their combination.
+    git -C "$1" ls-files -v | LC_ALL=C awk '$1 != "H" { bad = 1 } END { exit bad }'
+    # Compare against the pinned tree without trusting the checkout's stat cache.
+    local scratch
+    scratch=$(mktemp -d "$work/index.XXXXXXXX")
+    trap 'rm -f "$scratch/index" "$scratch/index.lock"; rmdir "$scratch"' EXIT
+    export GIT_INDEX_FILE="$scratch/index" GIT_NO_REPLACE_OBJECTS=1
+    local git_tree=(git -C "$1" -c core.fsmonitor=false -c core.ignoreStat=false
+                    -c core.fileMode=true -c core.symlinks=true -c core.sparseCheckout=false)
+    "${git_tree[@]}" read-tree "$2"
+    "${git_tree[@]}" update-index --really-refresh
+    "${git_tree[@]}" diff-files --quiet --
+)
+
 check_tree() {
     local tree=$1 status path target
     test "$(git -C "$tree" rev-parse HEAD)" = "$2"
+    check_tracked "$tree" "$2"
     status=$(git -C "$tree" status --porcelain --untracked-files=all)
     test -z "$status"
     # No exclude rules here. Even ignored sources can be picked up by go test.
