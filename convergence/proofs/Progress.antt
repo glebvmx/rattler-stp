@@ -1,0 +1,59 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.convergence.specs use rank, potential, accounts
+from std.Bool use true
+from std.Path use ◌≡◌
+
+-- A delivery changes only the receiving bridge's contribution to mass.
+-- All ranks and the potential are mathematical naturals.
+pub drop : (rest old new q r k : ℕ) →
+    new ≤ old → (0 < k → new < old) → k ≤ 255 → r + 1 ≡ q + k →
+    potential (rest + new) r < potential (rest + old) q
+drop rest old new q r k mono changed cap balance = grind_qf
+
+pub accepted : (rest a b x y q r k : ℕ) → b < 4294967296 → y < 4294967296 →
+    accounts a b x y q r k ≡ true →
+    potential (rest + rank x y) r < potential (rest + rank a b) q
+accepted rest a b x y q r k prior fitted ok =
+  drop rest (rank a b) (rank x y) q r k grind_qf (λ sent. grind_qf) grind_qf grind_qf
+
+-- t counts successful deliveries. Pad a finite execution by stuttering
+-- only at an empty queue. rest is the sum over all unchanged bridges.
+abbrev pub Delivery : (ℕ → ℕ → ℕ) → (ℕ → ℕ) → (ℕ → ℕ) → Type 0
+Delivery l mass q = (t : ℕ) → 0 < q t →
+    (v : ℕ) × (rest : ℕ) × (a : ℕ) × (b : ℕ) × (x : ℕ) × (y : ℕ) × (sent : ℕ) ×
+    (mass t ≡ rest + l t v) × (mass (suc t) ≡ rest + l (suc t) v) ×
+    (l t v ≡ rank a b) × (l (suc t) v ≡ rank x y) ×
+    (b < 4294967296) × (y < 4294967296) × (accounts a b x y (q t) (q (suc t)) sent ≡ true)
+
+abbrev pub Absorbing : (ℕ → ℕ) → Type 0
+Absorbing q = (t : ℕ) → q t ≡ 0 → q (suc t) ≡ 0
+
+pub strict : (l : ℕ → ℕ → ℕ) (mass q : ℕ → ℕ) (t : ℕ) → Delivery l mass q → 0 < q t →
+    potential (mass (suc t)) (q (suc t)) < potential (mass t) (q t)
+strict l mass q t steps active =
+  let (v, rest, a, b, x, y, sent, prev, next, old, new, prior, fitted, ok) = steps t active in
+  grind_qf (accepted rest a b x y (q t) (q (suc t)) sent prior fitted ok)
+
+-- If work remains, each of the preceding steps spent at least one unit.
+pub remaining : (l : ℕ → ℕ → ℕ) (mass q : ℕ → ℕ) (t : ℕ) → Delivery l mass q → Absorbing q →
+    0 < q t → potential (mass t) (q t) + t ≤ potential (mass 0) (q 0)
+remaining l mass q zero steps idle active = grind_qf
+remaining l mass q (suc t) steps idle active =
+  let prior : 0 < q t = grind_qf (idle t) in
+  let budget = remaining l mass q t steps idle prior in
+  grind_qf (strict l mass q t steps prior)
+
+pub drained : (l : ℕ → ℕ → ℕ) (mass q : ℕ → ℕ) (t : ℕ) → Delivery l mass q → Absorbing q →
+    potential (mass 0) (q 0) ≤ t → q t ≡ 0
+drained l mass q t steps idle later = grind_qf (remaining l mass q t steps idle)
+
+-- Every numeric observation that stutters at rest is eventually constant.
+pub stable : (l : ℕ → ℕ → ℕ) (mass q view : ℕ → ℕ) (t n : ℕ) →
+    Delivery l mass q → Absorbing q → ((i : ℕ) → q i ≡ 0 → view (suc i) ≡ view i) →
+    potential (mass 0) (q 0) ≤ t → view (t + n) ≡ view t
+stable l mass q view t zero steps idle stopped later = grind_qf
+stable l mass q view t (suc n) steps idle stopped later =
+  let prefix = stable l mass q view t n steps idle stopped later in
+  let empty = drained l mass q (t + n) steps idle grind_qf in
+  grind_qf (stopped (t + n) empty)

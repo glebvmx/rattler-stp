@@ -1,0 +1,15 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, ◌&&◌
+
+abbrev pub rank : ℕ → ℕ → ℕ
+rank root cost = root * 4294967296 + cost
+
+abbrev pub potential : ℕ → ℕ → ℕ
+potential mass queued = mass * 256 + queued
+
+abbrev pub accounts : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+accounts a b x y q r k =
+  ltb 0 q && leb k 255 && eqb (r + 1) (q + k) &&
+  cond (eqb a x) (cond (eqb b y) (eqb k 0) (ltb y b)) (ltb x a)

@@ -1,0 +1,101 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.convergence.specs use rank, potential
+from Rattle.convergence.crate.proofs.Progress use Delivery, Absorbing, drained
+from Rattle.convergence.crate.proofs.Paths use Closed, Walk, weight, exact, no-parent-cycle
+from RattleGenerated.Prelude use ◌≢◌
+from std.Path use ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+
+-- Labels are indexed by delivery number and then by bridge.
+abbrev pub Monotone : (ℕ → ℕ → ℕ) → Type 0
+Monotone l = (t u : ℕ) → l (suc t) u ≤ l t u
+
+pub since-boot : (l : ℕ → ℕ → ℕ) (t u : ℕ) → Monotone l → l t u ≤ l 0 u
+since-boot l zero u mono = grind_qf
+since-boot l (suc t) u mono = grind_qf (since-boot l t u mono, mono t u)
+
+-- A new label uses the advertised cost plus the receiving edge cost.
+-- A stale advertisement can overestimate the sender's current rank.
+abbrev pub Origins : (ℕ → ℕ → ℕ → Type 0) → (ℕ → ℕ → ℕ) → Type 0
+Origins edge l = (t v : ℕ) → (l (suc t) v ≡ l t v) ⊎
+    ((u : ℕ) × (w : ℕ) × edge u v w × (l t u + w ≤ l (suc t) v))
+
+-- Every feasible graph potential below the initial labels remains below
+-- the execution. In particular take the minimum root and path distances.
+pub lower : (edge : ℕ → ℕ → ℕ → Type 0) (l : ℕ → ℕ → ℕ) (d : ℕ → ℕ) →
+    Origins edge l → Closed edge d → ((v : ℕ) → d v ≤ l 0 v) →
+    (t v : ℕ) → d v ≤ l t v
+lower edge l d origins feasible initial zero v = initial v
+lower edge l d origins feasible initial (suc t) v =
+  elim (origins t v) [
+    inl same ↦ grind_qf (lower edge l d origins feasible initial t v)
+  | inr step ↦
+      let (u, w, link, from-source) = step in
+      grind_qf (lower edge l d origins feasible initial t u, feasible u v w link)
+  ]
+
+-- Fix one directed edge of weight w. p t a counts its queued frames
+-- carrying rank a. Only the *current* rank is needed on a useful edge.
+abbrev pub Cable : (ℕ → ℕ → ℕ) → (ℕ → ℕ) → (ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ → Type 0
+Cable l q p u v w =
+    (0 < p 0 (l 0 u)) ×
+    ((t a : ℕ) → p t a ≤ q t) ×
+    ((t : ℕ) → l (suc t) u < l t u → l (suc t) u < l (suc t) v →
+      0 < p (suc t) (l (suc t) u)) ×
+    ((t a : ℕ) → 0 < p t a → p (suc t) a ≡ 0 → l (suc t) v ≤ a + w)
+
+abbrev pub Cables : (ℕ → ℕ → ℕ → Type 0) → (ℕ → ℕ → ℕ) → (ℕ → ℕ) → Type 0
+Cables edge l q = (u v w : ℕ) → edge u v w →
+    (p : ℕ → ℕ → ℕ) × Cable l q p u v w
+
+-- A still useful advertisement cannot vanish. If the sender improved
+-- it must send on this edge. Otherwise the last removal relaxes v.
+pub covered : (l : ℕ → ℕ → ℕ) (q : ℕ → ℕ) (p : ℕ → ℕ → ℕ) (u v w : ℕ) →
+    Monotone l → Cable l q p u v w → (t : ℕ) →
+    l t u + w < l t v → 0 < p t (l t u)
+covered l q p u v w mono cable zero useful = cable.0
+covered l q p u v w mono cable (suc t) useful =
+  let (boot, bound, send, receive) = cable in
+  let prior = covered l q p u v w mono cable t in
+  grind_qf (mono t u, mono t v, send t, receive t (l t u))
+
+pub closed-at-rest : (edge : ℕ → ℕ → ℕ → Type 0) (l : ℕ → ℕ → ℕ) (q : ℕ → ℕ) →
+    Monotone l → Cables edge l q → (t : ℕ) → q t ≡ 0 → Closed edge (l t)
+closed-at-rest edge l q mono cables t empty u v w link =
+  let (p, cable) = cables u v w link in
+  let (boot, bound, send, receive) = cable in
+  grind_qf (covered l q p u v w mono cable t, bound t (l t u))
+
+-- A path and a feasible graph potential are independent certificates.
+-- Neither refers to the future election. The deadline is uniform in v.
+pub converges : (edge : ℕ → ℕ → ℕ → Type 0) (l : ℕ → ℕ → ℕ)
+    (mass q d x w : ℕ → ℕ) (n root t : ℕ) →
+    Delivery l mass q → Absorbing q → Monotone l → Origins edge l → Cables edge l q →
+    Closed edge d → ((v : ℕ) → d v ≤ l 0 v) →
+    Walk edge x w n → l 0 (x 0) ≡ rank root 0 → d (x n) ≡ rank root (weight w n) →
+    potential (mass 0) (q 0) ≤ t →
+    (q t ≡ 0) × (l t (x n) ≡ rank root (weight w n))
+converges edge l mass q d x w n root t steps idle mono origins cables
+    feasible initial path start tight later =
+  let empty = drained l mass q t steps idle later in
+  let closed = closed-at-rest edge l q mono cables t empty in
+  let source = since-boot l t (x 0) mono in
+  let bound = lower edge l d origins feasible initial t (x n) in
+  (empty, exact edge (l t) x w n root closed path grind_qf grind_qf)
+
+-- This safety property is about a *single* snapshot, including during
+-- convergence. The parent may already have improved since sending.
+abbrev pub Parent : (ℕ → ℕ) → ℕ → ℕ → Type 0
+Parent label v u =
+    (ad : ℕ) × (cost : ℕ) × (label u ≤ ad) × (0 < cost) × (label v ≡ ad + cost)
+
+pub parent-smaller : (label : ℕ → ℕ) (v u : ℕ) → Parent label v u → label u < label v
+parent-smaller label v u info =
+  let (ad, cost, current, positive, via) = info in grind_qf
+
+pub transient : (label x : ℕ → ℕ) (n : ℕ) → 0 < n →
+    ((k : ℕ) → k < n → Parent label (x k) (x (suc k))) → x n ≢ x 0
+transient label x n positive parents =
+  no-parent-cycle label x n positive
+    (λ k within. parent-smaller label (x k) (x (suc k)) (parents k within))

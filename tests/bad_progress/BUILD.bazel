@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bad_progress",
+    tags = ["manual"],
+    deps = ["//convergence:convergence"],
+)

@@ -1,0 +1,59 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use ◌≢◌
+from Rattle.convergence.specs use rank
+from std.Path use ◌≡◌
+
+-- An edge points from the sender to the receiving bridge. Its weight
+-- is the receiving port cost. A walk can revisit vertices.
+abbrev pub Closed : (ℕ → ℕ → ℕ → Type 0) → (ℕ → ℕ) → Type 0
+Closed edge label = (u v w : ℕ) → edge u v w → label v ≤ label u + w
+
+abbrev pub Walk : (ℕ → ℕ → ℕ → Type 0) → (ℕ → ℕ) → (ℕ → ℕ) → ℕ → Type 0
+Walk edge x w n = (k : ℕ) → k < n → edge (x k) (x (suc k)) (w k)
+
+abbrev pub weight : (ℕ → ℕ) → ℕ → ℕ
+weight w zero = 0
+weight w (suc n) = weight w n + w n
+
+-- Closure on individual cables implies the bound for every finite walk.
+pub along : (edge : ℕ → ℕ → ℕ → Type 0) (label x w : ℕ → ℕ) (n : ℕ) →
+    Closed edge label → Walk edge x w n → label (x n) ≤ label (x 0) + weight w n
+along edge label x w zero closed path = grind_qf
+along edge label x w (suc n) closed path =
+  let prefix = along edge label x w n closed (λ k small. path k grind_qf) in
+  let last = closed (x n) (x (suc n)) (w n) (path n grind_qf) in
+  grind_qf
+
+-- Apply to a shortest path with an independently established lower bound.
+-- More generally any matching path and lower bound certify optimality.
+pub exact : (edge : ℕ → ℕ → ℕ → Type 0) (label x w : ℕ → ℕ) (n root : ℕ) →
+    Closed edge label → Walk edge x w n → label (x 0) ≤ rank root 0 →
+    rank root (weight w n) ≤ label (x n) → label (x n) ≡ rank root (weight w n)
+exact edge label x w n root closed path start lower =
+  grind_qf (along edge label x w n closed path)
+
+-- Only the low 32 bits are a path cost. This remains injective for
+-- arbitrary natural root identifiers when the cost fits in its field.
+pub unique-fields : (r c s d : ℕ) → c < 4294967296 → d < 4294967296 →
+    rank r c ≡ rank s d → (r ≡ s) × (c ≡ d)
+unique-fields r c s d left right same = (grind_qf, grind_qf)
+
+-- Follow child-to-parent pointers in one snapshot. A decrease by at
+-- least one at every hop bounds the entire chain, even before closure.
+abbrev pub Descending : (ℕ → ℕ) → (ℕ → ℕ) → ℕ → Type 0
+Descending label x n = (k : ℕ) → k < n → label (x (suc k)) < label (x k)
+
+pub descent : (label x : ℕ → ℕ) (n : ℕ) → Descending label x n →
+    label (x n) + n ≤ label (x 0)
+descent label x zero steps = grind_qf
+descent label x (suc n) steps =
+  let prefix = descent label x n (λ k small. steps k grind_qf) in
+  let last = steps n grind_qf in
+  grind_qf
+
+pub no-parent-cycle : (label x : ℕ → ℕ) (n : ℕ) →
+    0 < n → Descending label x n → x n ≢ x 0
+no-parent-cycle label x n positive steps =
+  let drop = descent label x n steps in
+  λ loop. grind_qf

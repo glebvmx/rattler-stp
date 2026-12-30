@@ -6,6 +6,7 @@ rattle_binary(
         "//:stp",
         "//change:change",
         "//codec:bpdu",
+        "//convergence:convergence",
         "//fdb:fdb",
         "//gate:gate",
         "//timed:timed",

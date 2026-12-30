@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Audit one successful static delivery without packing a 96-bit rank.
+#![total]
+
+/// Count all frames before and after delivery. Include only new transmissions
+/// in sent. A tie on both root and cost cannot trigger a new advertisement.
+pub fn accounts(old_root: u64, old_cost: u32, root: u64, cost: u32,
+    before: u64, after: u64, sent: u16) -> bool
+    ensures { result ≡ specs.accounts old_root old_cost root cost before after sent }
+{
+    if before == 0 || sent > 255 { return false; }
+    let rest = before - 1;
+    if after < rest || after - rest != sent as u64 { return false; }
+    if root != old_root { return root < old_root; }
+    if cost != old_cost { return cost < old_cost; }
+    sent == 0
+}

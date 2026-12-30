@@ -299,6 +299,26 @@ fn change_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+fn cost_field(input: &mut &[u8]) -> Option<u32> {
+    let &[a,b,c,d] = take(input, 4)? else { return None; };
+    Some(u32::from_be_bytes([a,b,c,d]))
+}
+
+// A stateless accounting query uses an empty bridge and a zero event header
+// apart from its kind and length. No protocol transition is performed.
+fn accounting(mut input: &[u8]) -> Option<Vec<u8>> {
+    let old_root = wide(&mut input)?;
+    let old_cost = cost_field(&mut input)?;
+    let root = wide(&mut input)?;
+    let cost = cost_field(&mut input)?;
+    let before = wide(&mut input)?;
+    let after = wide(&mut input)?;
+    let sent = short(&mut input)?;
+    if input.len() != 0 { return None; }
+    let ok = convergence::accounts(old_root, old_cost, root, cost, before, after, sent);
+    Some(vec![0u8, if ok { 1u8 } else { 0u8 }])
+}
+
 fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
     let s = state(&mut input)?;
     if mode == 0x40000000 { return change_request(s, input); }
@@ -312,6 +332,10 @@ fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
             let mut out = vec![0u8];
             out.extend_from_slice(&encode(decode(input)?));
             return Some(out);
+        }
+        7 => {
+            if now != 0 || ingress != 0 || s.bridge != 0 || s.ports.len() != 0 { return None; }
+            return accounting(input);
         }
         _ => return None,
     };

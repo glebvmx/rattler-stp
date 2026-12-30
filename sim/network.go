@@ -142,8 +142,16 @@ func (g *topology) boot(d *driver) (network, error) {
 		if err := g.apply(d, s, i, event{kind: start}); err != nil {
 			return network{}, err
 		}
+		if b := s.nodes[i]; b.root != b.id || b.cost != 0 || b.parent != 0 {
+			return network{}, fmt.Errorf("bridge %d did not boot as root", i)
+		}
 	}
-	return s, nil
+	for ch, q := range s.queues {
+		if len(q) != 1 || advertised(q[0]) != labelOf(s.nodes[g.to[ch^1].node]) {
+			return network{}, fmt.Errorf("channel %d missing its initial offer", ch)
+		}
+	}
+	return s, g.checkProgress(s)
 }
 
 func (g *topology) apply(d *driver, s network, i int, e event) error {
@@ -189,9 +197,16 @@ type delivery struct {
 }
 
 func (g *topology) deliver(d *driver, s network, ch int, now uint64) (delivery, error) {
+	before := s.clone()
 	x := g.to[ch]
 	f := s.queues[ch][0]
 	s.queues[ch] = s.queues[ch][1:]
 	e := event{receive, now, s.nodes[x.node].ports[x.port].id, f[:]}
-	return delivery{ch, f}, g.apply(d, s, x.node, e)
+	if err := g.apply(d, s, x.node, e); err != nil {
+		return delivery{ch, f}, err
+	}
+	if err := g.checkDelivery(before, s, ch); err != nil {
+		return delivery{ch, f}, err
+	}
+	return delivery{ch, f}, d.auditDelivery(before, s, x.node)
 }

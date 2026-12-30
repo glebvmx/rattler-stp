@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. Replacing the delivered frame without improving rank is progress.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    if convergence::accounts(3, 40, 3, 40, 1, 1, 1) { 1 } else { 0 }
+}

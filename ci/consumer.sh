@@ -15,7 +15,7 @@ exec 9>"$work/verify.lock"
 flock -n 9
 check_inputs
 snapshot=$(mktemp -d "$work/consumer-$digest.XXXXXXXX")
-archive="$snapshot/rattler-stp-0.5.0.tar.gz"
+archive="$snapshot/rattler-stp-0.6.0.tar.gz"
 cp -- "$original" "$archive"
 chmod 400 "$archive"
 test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
@@ -28,8 +28,10 @@ test "$(git get-tar-commit-id < "$snapshot/source.tar")" = "$EXPECTED_SHA"
     pin=$(awk '$2 == "driver/driver.verdict" {print $1}' "$root/ci/proofs.sha256")
     test "$(sha256sum < "$STP_DRIVER" | cut -d' ' -f1)" = "$pin"
     cd "$snapshot"
-    tar -xf source.tar rattler-stp-0.5.0/go.mod rattler-stp-0.5.0/sim
-    cd rattler-stp-0.5.0
+    tar -xf source.tar rattler-stp-0.6.0/go.mod rattler-stp-0.6.0/sim
+    cd rattler-stp-0.6.0
+    go test -count=1 -run "^TestAccounts$" -v ./sim
+    go run ./sim -case triangle
     go run ./sim -mode faults -case mixed -save "$snapshot/mixed.json" >"$snapshot/first"
     go run ./sim -mode faults -replay "$snapshot/mixed.json" >"$snapshot/second"
     grep -q '^faults mixed .* replay=ok sha256=' "$snapshot/first"
@@ -48,23 +50,25 @@ cd "$client"
 cat >MODULE.bazel <<END
 module(name = "bridge_client")
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattler_stp", version = "0.5.0")
+bazel_dep(name = "rattler_stp", version = "0.6.0")
 archive_override(
     module_name = "rattler_stp",
     urls = ["file://$archive"],
     integrity = "sha256-$integrity",
-    strip_prefix = "rattler-stp-0.5.0",
+    strip_prefix = "rattler-stp-0.6.0",
 )
 END
 cat >BUILD.bazel <<'END'
 load("@rattle//bazel:rules.bzl", "rattle_binary")
-rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattler_stp//timed:timed", "@rattler_stp//timers:timers", "@rattler_stp//gate:gate", "@rattler_stp//change:change", "@rattler_stp//fdb:fdb", "@rattle//library/std"])
+rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattler_stp//convergence:convergence", "@rattler_stp//timed:timed", "@rattler_stp//timers:timers", "@rattler_stp//gate:gate", "@rattler_stp//change:change", "@rattler_stp//fdb:fdb", "@rattle//library/std"])
 END
 cat >src/main.rt <<'END'
 #![total]
 fn main() -> u8
     ensures { result ≡ 0 }
 {
+    if !convergence::accounts(1, 0, 0, 4294967295, 1, 255, 255) { return 14; }
+    if convergence::accounts(1, 1, 1, 1, 1, 1, 1) { return 15; }
     let Some(tick) = timers::expiry(42, 10, 5120) else { return 3; };
     if tick != 5152 { return 4; }
     let old = gate::Gate { phase: 3, since: 0, due: 3840 };
