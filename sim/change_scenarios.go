@@ -15,10 +15,15 @@ func cut(f fixture) bool {
 	return f.name == "link-cut" || f.name == "root-loss"
 }
 
-func changeFixtures() []fixture {
+func chainTopology() *topology {
 	chain := newTopology(3)
 	chain.connect(0, 1, 2, 3)
 	chain.connect(1, 2, 4, 5)
+	return chain
+}
+
+func changeFixtures() []fixture {
+	chain := chainTopology()
 	return []fixture{{"link-cut", examples()[1].g}, {"root-loss", chain}, {"tcn-retry", chain}}
 }
 

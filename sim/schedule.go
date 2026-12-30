@@ -134,13 +134,17 @@ func (s *timedNetwork) fire(d *driver, f fixture, choice scheduled) ([]action, e
 		s.admin = s.admin[1:]
 		return s.apply(d, f, x.node, event{choice.kind, s.now, id, nil})
 	}
+	return s.apply(d, f, x.node, s.receiveEvent(ch, id))
+}
+
+func (s *timedNetwork) receiveEvent(ch int, id uint16) event {
 	packet := s.queues[ch][0]
 	s.queues[ch] = s.queues[ch][1:]
 	data := packet.data[:]
 	if packet.data == tcnFrame {
 		data = data[:4]
 	}
-	return s.apply(d, f, x.node, event{receive, s.now, id, data})
+	return event{receive, s.now, id, data}
 }
 
 // Cross-check observed timing against this simulator's fixed profile.
@@ -185,6 +189,16 @@ func checkClock(b timedBridge, now uint64) error {
 	return nil
 }
 
+// A delayed head holds later traffic behind it. Reordering is a separate,
+// explicit intervention in fault runs. Other modes always have unit latency.
+func (s *timedNetwork) enqueue(ch int, a arrival) {
+	q := s.queues[ch]
+	if len(q) > 0 {
+		a.at = max(a.at, q[len(q)-1].at)
+	}
+	s.queues[ch] = append(slices.Clip(q), a)
+}
+
 func (s *timedNetwork) apply(d *driver, f fixture, i int, e event) ([]action, error) {
 	old := s.nodes[i]
 	b, tx, err := d.timed(old, e)
@@ -194,8 +208,16 @@ func (s *timedNetwork) apply(d *driver, f fixture, i int, e event) ([]action, er
 	if err := checkClock(b, e.now); err != nil {
 		return nil, fmt.Errorf("bridge %016x at %d: %w", b.id, e.now, err)
 	}
-	if e.kind == start && len(tx) != len(b.ports) {
-		return nil, fmt.Errorf("missing initial transmission from %016x", b.id)
+	if e.kind == start {
+		want := len(b.ports)
+		for _, gate := range old.gates {
+			if gate.phase == disabled {
+				want--
+			}
+		}
+		if len(tx) != want {
+			return nil, fmt.Errorf("wrong number of initial transmissions from %016x", b.id)
+		}
 	}
 	p := 0
 	for _, a := range tx {
@@ -208,7 +230,7 @@ func (s *timedNetwork) apply(d *driver, f fixture, i int, e event) ([]action, er
 				return nil, fmt.Errorf("unexpected TCN from %016x/%04x", b.id, a.port)
 			}
 			ch := f.g.route[i][p]
-			s.queues[ch] = append(slices.Clone(s.queues[ch]), arrival{e.now + 1, a.data})
+			s.enqueue(ch, arrival{e.now + 1, a.data})
 			continue
 		}
 		for p < len(b.ports) && b.ports[p].id != a.port {
@@ -235,7 +257,7 @@ func (s *timedNetwork) apply(d *driver, f fixture, i int, e event) ([]action, er
 			drop = true
 		}
 		if !drop {
-			s.queues[ch] = append(slices.Clone(s.queues[ch]), arrival{e.now + 1, data})
+			s.enqueue(ch, arrival{e.now + 1, data})
 		}
 		p++
 	}

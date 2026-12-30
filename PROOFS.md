@@ -62,6 +62,29 @@ The fixed link cut, root loss and lost TCA scenarios ran through tick
 The 1,000 topology networks for seeds 1–1000 exercised 1,739,164
 events through tick 18048 before replay.
 
+### Fault injection tests
+
+The [Go fault scheduler](sim/fault.go) runs the unchanged topology driver.
+All 26 verification digests carry over from v0.4.0. This release adds
+simulation tests only. AnTT does not cover the scheduler, restart policy,
+component oracle or reduction algorithm. The finite searches above keep
+their original delivery assumptions.
+
+Seven [named cases](sim/fault_cases.go) exercise single faults and a mixed
+ring split. Seeds 1–1000 exercise 1,159,015 successful bridge steps before
+replay, including starts and administrative events. Each seed uses one of
+seven fixed graphs, a packet fault at boot, further faults on root traffic,
+a random cut set and a restart during the cut. Each run checks the
+[forwarding forest](sim/fault_oracle.go) while split and the restored tree
+later. The checks apply at the specified ticks. They give no bound on
+recovery in general and allow transient loops between observations.
+
+The [reduction test](sim/fault_test.go) deliberately asks for forwarding
+one tick after restart. It checks that both saved traces reproduce the
+same failed checkpoint, that three faults reduce to the single restart
+and that the undisturbed run succeeds. A prematurely chosen observation
+can fail even with correct protocol behavior.
+
 ## AnTT contracts and lemmas
 
 | Claim | Domain and source |
@@ -270,4 +293,5 @@ and proof manifest. `Independent review` records a separate review of that
 head. A successful portable job alone conveys neither of those results.
 An incremental `.dev` run is for diagnostics only. A release also requires
 the [external consumer](ci/consumer.sh) to import the exact source archive
-by SHA-256 and run a verified client.
+by SHA-256 and run a verified client. The same script runs the archived Go
+simulator against the pinned stand driver and replays the mixed JSON plan.

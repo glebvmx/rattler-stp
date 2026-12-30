@@ -15,12 +15,27 @@ exec 9>"$work/verify.lock"
 flock -n 9
 check_inputs
 snapshot=$(mktemp -d "$work/consumer-$digest.XXXXXXXX")
-archive="$snapshot/rattler-stp-0.4.0.tar.gz"
+archive="$snapshot/rattler-stp-0.5.0.tar.gz"
 cp -- "$original" "$archive"
 chmod 400 "$archive"
 test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
 gzip -dc "$archive" > "$snapshot/source.tar"
 test "$(git get-tar-commit-id < "$snapshot/source.tar")" = "$EXPECTED_SHA"
+# Exercise the distributed simulator against the verified stand executable.
+(
+    export GOTOOLCHAIN=local GOPROXY=off GOWORK=off GOENV=off CGO_ENABLED=0 GOFLAGS=
+    export STP_DRIVER="$root/bazel-bin/driver/driver"
+    pin=$(awk '$2 == "driver/driver.verdict" {print $1}' "$root/ci/proofs.sha256")
+    test "$(sha256sum < "$STP_DRIVER" | cut -d' ' -f1)" = "$pin"
+    cd "$snapshot"
+    tar -xf source.tar rattler-stp-0.5.0/go.mod rattler-stp-0.5.0/sim
+    cd rattler-stp-0.5.0
+    go run ./sim -mode faults -case mixed -save "$snapshot/mixed.json" >"$snapshot/first"
+    go run ./sim -mode faults -replay "$snapshot/mixed.json" >"$snapshot/second"
+    grep -q '^faults mixed .* replay=ok sha256=' "$snapshot/first"
+    sed 's/^faults mixed /faults replay /' "$snapshot/first" | cmp - "$snapshot/second"
+    cat "$snapshot/second"
+)
 # Bazel must use the caller's pin even if the file is replaced later.
 integrity=$(
     for ((i=0; i<64; i+=2)); do
@@ -33,12 +48,12 @@ cd "$client"
 cat >MODULE.bazel <<END
 module(name = "bridge_client")
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattler_stp", version = "0.4.0")
+bazel_dep(name = "rattler_stp", version = "0.5.0")
 archive_override(
     module_name = "rattler_stp",
     urls = ["file://$archive"],
     integrity = "sha256-$integrity",
-    strip_prefix = "rattler-stp-0.4.0",
+    strip_prefix = "rattler-stp-0.5.0",
 )
 END
 cat >BUILD.bazel <<'END'

@@ -319,3 +319,87 @@ choices in order. A fixed scenario or seed determines the remaining choices.
 The [oracle](sim/oracle.go) computes shortest paths directly on the initial
 graph with 64-bit distances. Its tie-breaks use graph endpoints. No Go code
 chooses a bridge role on behalf of the implementation.
+
+## Fault injection
+
+The [Go scheduler](sim/fault.go) controls the environment around the same
+Rattler topology transition. It can disturb either Configuration BPDUs
+or four-byte TCNs. A trace describes external inputs. Replay regenerates
+the rest from cold boot, with no wall clock or live interface.
+
+### JSON version 1
+
+This plan cuts the first cable of a three-bridge chain, restarts bridge 1
+during the split and checks both the split and repaired network.
+
+```json
+{
+  "version": 1,
+  "case": "chain",
+  "until": 84096,
+  "checks": [49280],
+  "faults": [
+    {"at": 18560, "kind": "partition", "target": 0, "ticks": 32768},
+    {"at": 19072, "kind": "restart", "target": 1}
+  ]
+}
+```
+
+Use the [built-in graphs](sim/network.go) or the [chain](sim/change_scenarios.go)
+as `case`. This field names the graph even when the CLI case names a fault.
+Indices start at zero. Each `connect(a,b,...)` allocates the next link
+number L. Channel 2L leads from a to b and channel 2L+1 from b to a.
+A target names a channel, bridge or link as specified below.
+
+| Kind | Target | Effect at the requested tick |
+|---|---|---|
+| drop | channel | Remove the arriving head frame |
+| duplicate | channel | Insert an identical copy directly behind the head at the same tick |
+| delay | channel | Hold the head for `ticks`. Keep following frames in FIFO order, even new sends |
+| reorder | channel | Hold the head until the next frame on this channel arrives, then deliver that frame followed immediately by the held one |
+| restart | bridge | Purge both directions of every attached cable. Discard learned state and timers. Start from the configured bridge ID, ports and costs with physically cut ports disabled |
+| partition | link | Flush both directions, disable both endpoints and enable them after `ticks`. Cut multiple cables to disconnect a redundant graph |
+
+Time uses 1/256 seconds. At each tick the scheduler processes due timers in
+bridge order, then automatic repairs, then listed faults in file order,
+then arrivals by lowest channel number. Repairs at the same tick follow
+the order of the original cuts. A bridge restart takes no simulated time.
+Link changes apply to both endpoints before the next arrival. The model
+keeps the original packet bytes during delays. There is no corruption,
+manual Message Age adjustment or application traffic.
+
+Use a UTF-8 file up to 64 KiB. All keys in the example are required except
+`checks` and per-event `ticks`. Only delay and partition take a positive
+duration. Other events use zero. Faults must be in nondecreasing order at
+ticks 1 through `until` (at most 200000). Delays and cuts must end within
+that interval. Overlapping cuts on one link are invalid. There can be up
+to 64 faults and 64 strictly increasing checks inside (0, until).
+The simulator rejects unknown or repeated keys, impossible targets and
+packet faults without an arrival at the specified instant. A pending swap
+reserves its channel until the next arrival. An interrupted or incomplete
+swap invalidates the run.
+
+### Observations and replay
+
+Checkpoints run after all events at each requested tick and at `until`.
+The [oracle](sim/fault_oracle.go) discovers connected components from
+the physical cuts and projects the configured IDs and costs onto each.
+It checks the selected root, paths, designated roles, port states and
+forwarding tree of every component, including isolated bridges. Cut
+endpoints must stay disabled. TC, outstanding retries and pending TCA must
+be clear at each checkpoint. Periodic traffic may still be in transit.
+The last check includes all repairs.
+
+Each valid plan runs twice from boot. The printed SHA-256 covers ordered
+bridge inputs, observed states and actions, then the final snapshot and
+queues. The simulator compares step counts, digests and diagnostics.
+Replay uses the JSON plan, so retaining the seed is optional. Use
+the same simulator version and driver.
+
+On a failed check, the simulator writes `full.json` under a fresh temporary
+directory and prints the path. For a reproducible failure it tries deleting
+contiguous groups of faults and finally individual faults, keeping the
+graph, checks and times fixed. Only the same diagnostic counts. Invalid
+candidates are discarded. The resulting `minimal.json` is one-deletion
+minimal under this criterion. A different combination can be shorter.
+The explicit `-save` option writes a successful plan to a new file.

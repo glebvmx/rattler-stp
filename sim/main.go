@@ -68,13 +68,18 @@ func run(d *driver, name, replay string, budget, count int, seed uint64) error {
 }
 
 func main() {
-	mode := flag.String("mode", "static", "static, timed, fsm or topology")
-	name := flag.String("case", "", "pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup, topology link-cut, root-loss and tcn-retry")
-	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN (delivery), tick@tN (timer), tick@dN/tick@uN (link down/up)")
+	mode := flag.String("mode", "static", "static, timed, fsm, topology or faults")
+	name := flag.String("case", "", "pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup, topology link-cut, root-loss and tcn-retry, faults drop, duplicate, delay, reorder, restart, partition and mixed")
+	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN (delivery), tick@tN (timer), tick@dN/tick@uN (link down/up), or JSON trace path in faults mode")
+	save := flag.String("save", "", "write one fault plan to a new JSON file")
 	budget := flag.Int("budget", 100000, "maximum number of BFS states per topology")
-	count := flag.Int("random", 1000, "number of seeded random graphs")
-	seed := flag.Uint64("seed", 1, "first random graph seed")
+	count := flag.Int("random", 1000, "number of seeded random graphs or fault plans")
+	seed := flag.Uint64("seed", 1, "first random graph or fault seed")
 	flag.Parse()
+	if *save != "" && *mode != "faults" {
+		fmt.Fprintln(os.Stderr, "-save requires -mode faults")
+		os.Exit(2)
+	}
 	d, err := openDriver()
 	if err == nil {
 		switch *mode {
@@ -84,6 +89,8 @@ func main() {
 			err = timers.run(d, *name, *replay, *budget, *count, *seed)
 		case fsm.name:
 			err = fsm.run(d, *name, *replay, *budget, *count, *seed)
+		case "faults":
+			err = runFaults(d, *name, *replay, *save, *count, *seed)
 		case changes.name:
 			err = changes.run(d, *name, *replay, *budget, *count, *seed)
 		default:

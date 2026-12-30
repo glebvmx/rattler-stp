@@ -96,6 +96,29 @@ The [topology API](DESIGN.md#topology-changes) also accepts explicit MAC
 observations. During a topology change, dynamic entries age after the
 active Forward Delay. The ordinary lifetime is 300 seconds.
 
+## Inject faults
+
+What happens if the root loses both of its links and its neighbor
+restarts during the split? Run the mixed case, then replay the saved plan.
+
+```sh
+go run ./sim -mode faults -case mixed -save mixed.json
+go run ./sim -mode faults -replay mixed.json
+go run ./sim -mode faults -random 1 -seed 42 -save seed42.json
+go run ./sim -mode faults -random 1000 -seed 1
+```
+
+The first two commands should print the same step count and SHA-256.
+The ring splits at tick 18560. At tick 49280 the oracle checks a tree
+in each component. Both links return at tick 51328. At tick 84096
+there must be one forwarding tree again.
+
+Try `drop`, `duplicate`, `delay`, `reorder`, `restart` or `partition`
+to isolate one effect. The last command runs all seven cases and
+1,000 seeded plans. A failed check saves the plan and attempts to
+remove irrelevant faults. Replay the printed JSON path with `-replay`.
+See [fault timing and trace format](DESIGN.md#fault-injection).
+
 ## Build and check
 
 The [stand procedure](PROOFS.md#verification) requires the external, pinned

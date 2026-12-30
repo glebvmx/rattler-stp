@@ -75,6 +75,16 @@ done
 grep -qx "timed random cases=1000 first_seed=1 events=796897 replay=ok" "$out/tests.log"
 grep -qx "fsm random cases=1000 first_seed=1 events=1433919 replay=ok" "$out/tests.log"
 grep -qx "topology random cases=1000 first_seed=1 events=1739164 replay=ok" "$out/tests.log"
+for t in Bounds Packets Examples Forest CrossedLinks Trace TraceInvalid Driver; do
+    grep -q -- "--- PASS: TestFault$t " "$out/tests.log"
+done
+for t in trace invalid reduce campaign; do
+    grep -q -- "--- PASS: TestFaultDriver/$t " "$out/tests.log"
+done
+for name in drop duplicate delay reorder restart partition mixed; do
+    grep -q "^faults $name .* replay=ok sha256=" "$out/tests.log"
+done
+grep -qx "faults random cases=1000 first_seed=1 steps=1159015 replay=ok" "$out/tests.log"
 for name in pair parallel triangle; do
     grep -q "^timed $name horizon=1152 states=.* replay=ok$" "$out/tests.log"
     grep -q "^fsm $name horizon=7808 states=.* endpoints=1 .* replay=ok$" "$out/tests.log"
