@@ -32,7 +32,7 @@ archive_override(
 END
 cat >BUILD.bazel <<'END'
 load("@rattle//bazel:rules.bzl", "rattle_binary")
-rattle_binary(name = "client", deps = ["@rattler_stp//:stp"])
+rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattle//library/std"])
 END
 cat >src/main.rt <<'END'
 #![total]
