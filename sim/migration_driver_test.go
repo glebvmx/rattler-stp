@@ -109,7 +109,7 @@ func TestMixedDriver(t *testing.T) {
 	})
 	t.Run("mcheck", func(t *testing.T) {
 		b, tx := step(t, classic, event{mcheck, 2, p, nil}, 0)
-		if b.modes[0] != (portMode{}) || b.gates[0].phase != blocking || b.root != b.id || b.ports[0].present || b.clocks[0].epoch != 2 || len(tx) != 1 || tx[0].data[4]&254 != 14 {
+		if b.modes[0] != (portMode{proposed: true}) || b.gates[0].phase != blocking || b.root != b.id || b.ports[0].present || b.clocks[0].epoch != 2 || len(tx) != 1 || tx[0].data[4]&254 != 14 {
 			t.Fatalf("missing fresh probe %+v %+v", b, tx)
 		}
 		reject(t, b, event{receive, 2, p, offer[:]}, 0, invalid)
@@ -142,9 +142,21 @@ func TestMixedDriver(t *testing.T) {
 		b, tx := step(t, initial(portMode{edge: true}), event{}, 0)
 		f := tx[0].data
 		f[4] = 120
-		b, _ = step(t, b, event{receive, 1, p, f}, 0)
-		if b.modes[0].edge || b.gates[0].forward || !b.clocks[0].flush {
+		b, tx = step(t, b, event{receive, 1, p, f}, 0)
+		if b.modes[0].edge || b.gates[0].forward || !b.clocks[0].flush || len(tx) != 0 {
 			t.Fatal("unsolicited echo carried edge permissions into rapid mode", b)
+		}
+		b, tx = step(t, b, event{receive, 2, p, f}, 0)
+		if b.modes[0].proposed || b.gates[0].phase != blocking || b.clocks[0].expires != 0 || len(tx) != 0 {
+			t.Fatal("duplicate unsolicited echo granted a lease", b)
+		}
+		b, tx = step(t, b, event{kind: advance, now: 512}, 0)
+		if !b.modes[0].proposed || len(tx) != 1 || tx[0].data[4]&254 != 14 {
+			t.Fatal("missing proposal", b, tx)
+		}
+		b, _ = step(t, b, event{receive, 513, p, f}, 0)
+		if !b.gates[0].forward || b.modes[0].proposed {
+			t.Fatal("failed to consume the proposal", b)
 		}
 	})
 	t.Run("guard", func(t *testing.T) {

@@ -471,9 +471,9 @@ fn mixed_request(mut input: &[u8], now: u64, ingress: u16) -> Option<Vec<u8>> {
     let mut modes = Vec::new();
     for _p in &live.ports {
         let bits = byte(&mut input)?;
-        if bits > 15 { return None; }
+        if bits > 31 { return None; }
         modes.push(migration::Mode { classic: bits & 1 != 0, edge: bits & 2 != 0,
-            guard: bits & 4 != 0, tripped: bits & 8 != 0, until: wide(&mut input)? });
+            guard: bits & 4 != 0, tripped: bits & 8 != 0, proposed: bits & 16 != 0, until: wide(&mut input)? });
     }
     let kind = byte(&mut input)?;
     if kind != 1 && input.len() != 0 { return None; }
@@ -503,6 +503,7 @@ fn mixed_request(mut input: &[u8], now: u64, ingress: u16) -> Option<Vec<u8>> {
                 if m.edge { bits = bits | 2; }
                 if m.guard { bits = bits | 4; }
                 if m.tripped { bits = bits | 8; }
+                if m.proposed { bits = bits | 16; }
                 out.push(bits);
                 out.extend_from_slice(&m.until.to_be_bytes());
             }

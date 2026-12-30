@@ -20,8 +20,8 @@ type mixedBridge struct {
 }
 
 type portMode struct {
-	classic, edge, guard, tripped bool
-	until                         uint64
+	classic, edge, guard, tripped, proposed bool
+	until                                   uint64
 }
 
 type mixedAction struct {
@@ -52,7 +52,7 @@ func (b mixedBridge) mixedRequest(e event, epoch uint64) (event, error) {
 	}
 	modes := make([]byte, 9*n)
 	for i, m := range b.modes {
-		modes[9*i] = boolByte(m.classic) | boolByte(m.edge)<<1 | boolByte(m.guard)<<2 | boolByte(m.tripped)<<3
+		modes[9*i] = boolByte(m.classic) | boolByte(m.edge)<<1 | boolByte(m.guard)<<2 | boolByte(m.tripped)<<3 | boolByte(m.proposed)<<4
 		be.PutUint64(modes[9*i+1:], m.until)
 	}
 	req.kind = 11
@@ -83,10 +83,10 @@ func parseMixed(b mixedBridge, tick uint64, raw []byte) (mixedBridge, []mixedAct
 	var first uint64
 	for i := range modes {
 		flags, until := tail[0], be.Uint64(tail[1:])
-		if flags&0xf0 != 0 || until != 0 && (until <= tick || until-tick > 768) {
+		if flags&0xe0 != 0 || until != 0 && (until <= tick || until-tick > 768) {
 			return b, nil, fmt.Errorf("invalid migration mode on %04x", b.ports[i].id)
 		}
-		modes[i] = portMode{classic: flags&1 != 0, edge: flags&2 != 0, guard: flags&4 != 0, tripped: flags&8 != 0, until: until}
+		modes[i] = portMode{classic: flags&1 != 0, edge: flags&2 != 0, guard: flags&4 != 0, tripped: flags&8 != 0, proposed: flags&16 != 0, until: until}
 		if until != 0 && (first == 0 || until < first) {
 			first = until
 		}
@@ -105,6 +105,9 @@ func parseMixed(b mixedBridge, tick uint64, raw []byte) (mixedBridge, []mixedAct
 		return b, nil, err
 	}
 	for i, m := range modes {
+		if m.proposed && (m.classic || m.edge || next.roles[i] != designated || next.gates[i].forward) {
+			return b, nil, fmt.Errorf("invalid pending proposal on %04x", b.ports[i].id)
+		}
 		if m.tripped && next.gates[i].phase != disabled {
 			return b, nil, fmt.Errorf("tripped guard on active port %04x", b.ports[i].id)
 		}

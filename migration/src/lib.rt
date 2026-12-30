@@ -12,6 +12,7 @@ pub struct Mode {
     pub edge: bool,
     pub guard: bool,
     pub tripped: bool,
+    pub proposed: bool,
     pub until: u64,
 }
 
@@ -67,7 +68,7 @@ fn received(bytes: &[u8]) -> bool {
 
 // Classic slots use exactly 35 octets followed by a zero padding byte.
 // A classic Root port never transmits a rapid heartbeat or an Agreement.
-fn wire(modes: &[Mode], live: &rstime::State, out: &mut Output) -> Result<(), Fault> {
+fn wire(modes: &mut [Mode], live: &rstime::State, out: &mut Output) -> Result<(), Fault> {
     let mut sent = 0;
     let mut send = Vec::new();
     for i in 0..live.ports.len() {
@@ -89,6 +90,10 @@ fn wire(modes: &[Mode], live: &rstime::State, out: &mut Output) -> Result<(), Fa
                 }
             } else if modes[i].edge {
                 tx.payload[4] = 60 | (tx.payload[4] & 1);
+            } else {
+                let mut m = modes[i];
+                m.proposed = tx.payload[4] & 254 == 14;
+                modes[i] = m;
             }
             send.push(tx);
         }
@@ -132,6 +137,7 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
         let g = s.live.gates[i];
         let c = s.live.clocks[i];
         if p.id % 256 == 0 || (m.guard && !m.edge) || (m.edge && (m.classic || p.best.is_some())) ||
+            (m.proposed && (m.edge || m.classic || g.phase == 0 || g.phase == 4)) ||
             (m.tripped && (!m.guard || g.phase != 0)) || (!s.live.started && (m.tripped || m.classic)) ||
             (m.until != 0 && (!m.classic || m.until <= s.live.now || m.until - s.live.now > 768)) {
             return Err(Fault::Invalid);
@@ -149,10 +155,6 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
             let old = m.classic;
             m.classic = legacy(old, now, m.until, classic.is_some(), rapid.is_some(), probe);
             ignore = m.classic && rapid.is_some();
-            if ignore {
-                let Some(b) = rapid else { return Err(Fault::Invalid); };
-                if !rstime::profile(b) { return Err(Fault::Invalid); }
-            }
             if !m.classic { m.until = 0; }
             else if classic.is_some() {
                 let Some(end) = timers::deadline(now, 768) else { return Err(Fault::Overflow); };
@@ -165,6 +167,13 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
                 // Let the timed core observe the real forwarding transition.
                 reclassify = true;
                 m.edge = false;
+                m.proposed = false;
+            }
+            if let Some(b) = rapid {
+                if !trip && !rstime::profile(b) { return Err(Fault::Invalid); }
+                if !reclassify && !m.proposed && b.flags & 254 == 120 {
+                    ignore = true;
+                }
             }
         }
         modes.push(m);
@@ -202,8 +211,11 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
         live = again;
         out.actions = tx.actions;
     }
+    let prior = stp::winner(s.live.bridge, &s.live.ports)?;
+    let changed = prior.root != out.actions.root || prior.cost != out.actions.cost ||
+        prior.local != out.actions.root_port;
     for i in 0..n {
-        if i >= modes.len() || i >= s.live.gates.len() || i >= live.gates.len() ||
+        if i >= modes.len() || i >= s.live.gates.len() || i >= live.gates.len() || i >= out.actions.roles.len() ||
             i >= live.clocks.len() || i >= out.flush.len() { return Err(Fault::Invalid); }
         if modes[i].edge && live.gates[i].phase != 0 {
             let Some(end) = timers::deadline(now, 1536) else { return Err(Fault::Overflow); };
@@ -212,8 +224,13 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
             live.gates[i] = Gate { phase: 4, since: 0, due: 0 };
         }
         if gate::learn(s.live.gates[i]) && !gate::learn(live.gates[i]) { out.flush[i] = true; }
+        if changed || out.actions.roles[i] != 2 || live.gates[i].phase == 4 {
+            let mut m = modes[i];
+            m.proposed = false;
+            modes[i] = m;
+        }
     }
-    wire(&modes, &live, &mut out)?;
+    wire(&mut modes, &live, &mut out)?;
     Ok((State { live, modes }, out))
 }
 

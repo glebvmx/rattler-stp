@@ -59,7 +59,7 @@ func (s *mixedChain) observe(i int, b mixedBridge) error {
 	for p, m := range b.modes {
 		id := b.ports[p].id
 		if (endpoint{i, p}) != s.legacy || s.last == 0 {
-			if m != (portMode{}) {
+			if m != (portMode{proposed: m.proposed}) {
 				return fmt.Errorf("unexpected mode %+v on %016x/%04x", m, b.id, id)
 			}
 			continue
