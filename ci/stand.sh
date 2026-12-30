@@ -28,11 +28,11 @@ build() {
         build --override_module="rattle=$tools/rattle" --repository_cache="$work/repository-cache" \
         --repository_disable_download --jobs=1 --color=no --curses=no --show_progress_rate_limit=30 "$@" 9>&-
 }
-build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //driver:driver
+build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //fdb:fdb //change:change //driver:driver
 cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
 (
     cd bazel-bin
-    for crate in codec/bpdu election/election stp timers/timers gate/gate timed/timed; do
+    for crate in codec/bpdu election/election stp timers/timers gate/gate timed/timed fdb/fdb change/change; do
         for ext in contracts theorem typing; do
             test -s "$crate.$ext"
             sha256sum "$crate.$ext"
@@ -46,7 +46,7 @@ cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
     sha256sum driver/driver.theorem driver/driver.verdict
 ) > "$out/proofs.sha256"
 cmp ci/proofs.sha256 "$out/proofs.sha256"
-for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate; do
+for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale bad_gate bad_tcn bad_fdb; do
     log="$out/$name.log"
     if build "//tests/$name:$name" >"$log" 2>&1; then
         echo "False postcondition accepted in $name" >&2
@@ -63,8 +63,11 @@ for t in codec configuration local_tie overflow budget networks; do
     grep -q -- "--- PASS: TestRattler/$t " "$out/tests.log"
 done
 grep -qx "random cases=1000 first_seed=1 deliveries=158592 replay=ok" "$out/tests.log"
-for t in TimedWire TimedSchedule TimedDriver TimedNetworks FSMWire FSMOracle FSMDriver FSMNetworks; do
+for t in ChangeWire ChangeChecks ChangeSchedule ChangeDriver ChangeNetworks TimedWire TimedSchedule TimedDriver TimedNetworks FSMWire FSMOracle FSMDriver FSMNetworks; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
+done
+for t in hold suppressed retry reclassify root_change fdb capacity invalid overflow; do
+    grep -q -- "--- PASS: TestChangeDriver/$t " "$out/tests.log"
 done
 for t in deadlines admin backup retime expiry_at_deadline invalid overflow; do
     grep -q -- "--- PASS: TestFSMDriver/$t " "$out/tests.log"

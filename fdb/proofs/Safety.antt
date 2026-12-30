@@ -1,0 +1,47 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, true, false, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌∙◌, ◌≡◌
+from Rattle.fdb.types use Entry
+from Rattle.fdb.specs use ageing, live, expiry, earlier, due
+
+pub ordinary : (delay : ℕ) → ageing false delay ≡ 76800
+ordinary delay = grind_qf
+
+pub shortened : (delay : ℕ) → ageing true delay ≡ delay
+shortened delay = grind_qf
+
+pub before-limit : (now age seen : ℕ) → seen ≤ now → now < seen + age → live now age seen ≡ true
+before-limit now age seen started fresh = grind_qf
+
+pub expired : (now age seen : ℕ) → seen + age ≤ now → live now age seen ≡ false
+expired now age seen stale = grind_qf
+
+pub representable : (now age seen : ℕ) → live now age seen ≡ true →
+    seen + age ≤ 18446744073709551615 → expiry now age seen ≡ seen + age
+representable now age seen active fits = grind_qf
+
+pub beyond-clock : (now age seen : ℕ) → seen ≤ now → now ≤ 18446744073709551615 →
+    18446744073709551615 < seen + age →
+    (live now age seen ≡ true) × (expiry now age seen ≡ 0)
+beyond-clock now age seen started clock overflow = (grind_qf, grind_qf)
+
+abbrev free : ℕ → ℕ → Bool
+free tick time = eqb time 0 || ltb tick time
+
+abbrev all-free : ℕ → ℕ → ℕ → List Entry → Bool
+all-free tick now age [] = true
+all-free tick now age (e ∷ es) =
+    free tick (expiry now age e.seen) && all-free tick now age es
+
+first : (tick a b : ℕ) → free tick (earlier a b) ≡ (free tick a && free tick b)
+first tick a b = grind_qf
+
+pub earliest : (tick now age initial : ℕ) (es : List Entry) →
+    free tick (due now age initial es) ≡ (free tick initial && all-free tick now age es)
+earliest tick now age initial [] = grind_qf
+earliest tick now age initial (e ∷ es) =
+    let d = expiry now age e.seen in
+    earliest tick now age (earlier initial d) es ∙ grind_qf (first tick initial d)

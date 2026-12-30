@@ -1,0 +1,26 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.fdb.crate.given use due-given, valid-given, prune-given, insert-given
+from Rattle.fdb.specs use due as schedule, ordered, prune as keep, insert as place
+from RattleGenerated.Prelude use [], true, ◌≡◌
+
+abbrev pub due {𝓁} : due-given {𝓁, _}
+due = record {
+    loop-e = λ s. schedule s.now s.age s.first s.e-iterator ≡ schedule s.now s.age 0 s.entries.now;
+}
+
+abbrev pub valid {𝓁} : valid-given {𝓁, _}
+valid = record {
+    loop-e = λ s. ordered s.now s.age s.previous s.e-iterator ≡ ordered s.now s.age 0 s.entries.now;
+}
+
+abbrev pub prune {𝓁} : prune-given {𝓁, _}
+prune = record {
+    loop-e = λ s. keep s.now s.age s.replace s.kept s.e-iterator ≡ keep s.now s.age s.replace [] s.entries.now;
+}
+
+abbrev pub insert {𝓁} : insert-given {𝓁, _}
+insert = record {
+    loop-e = λ s. place s.item s.pending s.out s.e-iterator ≡ place s.item true [] s.entries.now;
+}

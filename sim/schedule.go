@@ -28,15 +28,21 @@ type arrival struct {
 
 type scheduled struct {
 	at    uint64
-	timer bool
-	index int // bridge for Advance, directed channel for Receive
+	kind  byte
+	index int // bridge for Advance, directed channel's receiving endpoint otherwise
 }
 
 func (e scheduled) String() string {
-	if e.timer {
-		return fmt.Sprintf("%d@t%d", e.at, e.index)
+	code := 'c'
+	switch e.kind {
+	case advance:
+		code = 't'
+	case disable:
+		code = 'd'
+	case enable:
+		code = 'u'
 	}
-	return fmt.Sprintf("%d@c%d", e.at, e.index)
+	return fmt.Sprintf("%d@%c%d", e.at, code, e.index)
 }
 
 func traceText(path []scheduled) string {
@@ -51,12 +57,13 @@ type timedNetwork struct {
 	now    uint64
 	nodes  []timedBridge
 	queues [][]arrival
+	admin  []scheduled // remaining fixed link changes, immutable
 }
 
 // States and queued frames are immutable. fire replaces the affected bridge
 // and queue slices, so branches can share their unchanged entries.
 func (s timedNetwork) clone() timedNetwork {
-	return timedNetwork{s.now, slices.Clone(s.nodes), slices.Clone(s.queues)}
+	return timedNetwork{s.now, slices.Clone(s.nodes), slices.Clone(s.queues), s.admin}
 }
 
 // Use only the deadlines returned by Rattler. Process all timers at a tick
@@ -66,7 +73,7 @@ func (s timedNetwork) choices(limit uint64) []scheduled {
 	for i, b := range s.nodes {
 		if b.due != 0 && b.due <= limit && (len(out) == 0 || b.due < limit) {
 			limit = b.due
-			out = []scheduled{{limit, true, i}}
+			out = []scheduled{{limit, advance, i}}
 		}
 	}
 	for ch, q := range s.queues {
@@ -76,9 +83,14 @@ func (s timedNetwork) choices(limit uint64) []scheduled {
 		if q[0].at < limit {
 			limit, out = q[0].at, out[:0]
 		}
-		if len(out) == 0 || !out[0].timer {
-			out = append(out, scheduled{limit, false, ch})
+		if len(out) == 0 || out[0].kind == receive {
+			out = append(out, scheduled{limit, receive, ch})
 		}
+	}
+	// At the same tick first drain timers and FIFO arrivals, then apply
+	// each endpoint change in the order specified by the scenario.
+	if len(s.admin) != 0 && (s.admin[0].at < limit || s.admin[0].at == limit && len(out) == 0) {
+		return s.admin[:1]
 	}
 	return out
 }
@@ -94,6 +106,10 @@ func silence(f fixture) bool {
 
 func (mode timedMode) boot(d *driver, f fixture) (timedNetwork, error) {
 	s := timedNetwork{nodes: make([]timedBridge, len(f.g.initial)), queues: make([][]arrival, len(f.g.to))}
+	if mode == changes && cut(f) {
+		s.admin = []scheduled{{linkDown, disable, 0}, {linkDown, disable, 1},
+			{linkUp, enable, 0}, {linkUp, enable, 1}}
+	}
 	for i, b := range f.g.initial {
 		s.nodes[i] = mode.init(b)
 		if _, err := s.apply(d, f, i, event{kind: start}); err != nil {
@@ -108,14 +124,23 @@ func (s *timedNetwork) fire(d *driver, f fixture, choice scheduled) ([]action, e
 		return nil, fmt.Errorf("time regressed at %s", choice)
 	}
 	s.now = choice.at
-	if choice.timer {
+	if choice.kind == advance {
 		return s.apply(d, f, choice.index, event{kind: advance, now: s.now})
 	}
 	ch := choice.index
 	x := f.g.to[ch]
+	id := s.nodes[x.node].ports[x.port].id
+	if choice.kind != receive {
+		s.admin = s.admin[1:]
+		return s.apply(d, f, x.node, event{choice.kind, s.now, id, nil})
+	}
 	packet := s.queues[ch][0]
 	s.queues[ch] = s.queues[ch][1:]
-	return s.apply(d, f, x.node, event{receive, s.now, s.nodes[x.node].ports[x.port].id, packet.data[:]})
+	data := packet.data[:]
+	if packet.data == tcnFrame {
+		data = data[:4]
+	}
+	return s.apply(d, f, x.node, event{receive, s.now, id, data})
 }
 
 // Cross-check observed timing against this simulator's fixed profile.
@@ -128,6 +153,20 @@ func checkClock(b timedBridge, now uint64) error {
 	if due != 0 && (due <= now || due-now > helloTicks) {
 		return fmt.Errorf("invalid Hello deadline %d", due)
 	}
+	include := func(tick uint64) {
+		if tick != 0 && (due == 0 || tick < due) {
+			due = tick
+		}
+	}
+	if c := b.change; c != nil {
+		include(c.until)
+		include(c.retry)
+		for _, entry := range c.entries {
+			if entry.seen <= math.MaxUint64-c.ageing {
+				include(entry.seen + c.ageing)
+			}
+		}
+	}
 	for i, t := range b.timers {
 		if (t.expires != 0) != b.ports[i].present || (t.pending && t.hold == 0) {
 			return fmt.Errorf("inconsistent timers on port %04x", b.ports[i].id)
@@ -136,11 +175,9 @@ func checkClock(b timedBridge, now uint64) error {
 		if b.gates != nil {
 			phaseDue = b.gates[i].due
 		}
-		for _, tick := range [...]uint64{t.expires, t.hold, phaseDue} {
-			if tick != 0 && (due == 0 || tick < due) {
-				due = tick
-			}
-		}
+		include(t.expires)
+		include(t.hold)
+		include(phaseDue)
 	}
 	if due <= now || due != b.due {
 		return fmt.Errorf("next deadline %d, want a future deadline %d", b.due, due)
@@ -162,6 +199,18 @@ func (s *timedNetwork) apply(d *driver, f fixture, i int, e event) ([]action, er
 	}
 	p := 0
 	for _, a := range tx {
+		if b.change != nil && a.data == tcnFrame {
+			p = 0 // a TCN follows all Configuration BPDUs, independent of Port ID
+			for p < len(b.ports) && b.ports[p].id != a.port {
+				p++
+			}
+			if p == len(b.ports) || b.roles[p] != rootPort {
+				return nil, fmt.Errorf("unexpected TCN from %016x/%04x", b.id, a.port)
+			}
+			ch := f.g.route[i][p]
+			s.queues[ch] = append(slices.Clone(s.queues[ch]), arrival{e.now + 1, a.data})
+			continue
+		}
 		for p < len(b.ports) && b.ports[p].id != a.port {
 			p++
 		}
@@ -181,7 +230,11 @@ func (s *timedNetwork) apply(d *driver, f fixture, i int, e event) ([]action, er
 		ch := f.g.route[i][p]
 		// Silence the preferred direction only. The other parallel line
 		// continues carrying fresh information in the backup scenario.
-		if !(silence(f) && ch == 0 && e.now >= silenceFrom && e.now < silenceUntil) {
+		drop := silence(f) && ch == 0 && e.now >= silenceFrom && e.now < silenceUntil
+		if f.name == "tcn-retry" && ch == 0 && data[4]&128 != 0 && e.now < retryTick {
+			drop = true
+		}
+		if !drop {
 			s.queues[ch] = append(slices.Clone(s.queues[ch]), arrival{e.now + 1, data})
 		}
 		p++

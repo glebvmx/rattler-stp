@@ -2,5 +2,13 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "driver",
-    deps = ["//:stp", "//codec:bpdu", "//gate:gate", "//timed:timed", "@rattle//library/std"],
+    deps = [
+        "//:stp",
+        "//change:change",
+        "//codec:bpdu",
+        "//fdb:fdb",
+        "//gate:gate",
+        "//timed:timed",
+        "@rattle//library/std",
+    ],
 )

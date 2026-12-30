@@ -20,13 +20,13 @@ func TestTimedSchedule(t *testing.T) {
 		}
 	}
 	check(2)
-	check(5, scheduled{3, false, 2})
+	check(5, scheduled{3, receive, 2})
 	s.queues[2] = nil
-	check(4, scheduled{4, true, 0})
+	check(4, scheduled{4, advance, 0})
 	s.nodes[0].due = 8
-	check(8, scheduled{4, true, 1})
+	check(8, scheduled{4, advance, 1})
 	s.nodes[1].due = 0
-	check(4, scheduled{4, false, 0}, scheduled{4, false, 1})
+	check(4, scheduled{4, receive, 0}, scheduled{4, receive, 1})
 	key := s.key()
 	branch := s.clone()
 	branch.nodes[0].due++
@@ -47,6 +47,10 @@ func TestTimedNetworks(t *testing.T) {
 
 func TestFSMNetworks(t *testing.T) {
 	checkTimedNetworks(t, fsm)
+}
+
+func TestChangeNetworks(t *testing.T) {
+	checkTimedNetworks(t, changes)
 }
 
 func checkTimedNetworks(t *testing.T, mode timedMode) {

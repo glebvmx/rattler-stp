@@ -5,13 +5,15 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Request lengths carry the mode in the two high bits. Response lengths
 // are untagged. All modes use the same 65535-byte payload bound.
 const (
-	timedFrame uint32 = 0x80000000
-	fsmFrame   uint32 = 0xc0000000
+	timedFrame  uint32 = 0x80000000
+	fsmFrame    uint32 = 0xc0000000
+	changeFrame uint32 = 0x40000000
 )
 
 type portTimer struct {
@@ -26,7 +28,8 @@ type timedBridge struct {
 	maxAge, hello, delay uint16
 	due                  uint64 // Next wake-up returned by Rattler. Zero denotes no deadline.
 	timers               []portTimer
-	gates                []portGate // nil in timed mode, non-nil even on an isolated FSM bridge
+	gates                []portGate   // nil in timed mode, non-nil even on an isolated FSM bridge
+	change               *changeState // present only with topology change processing
 }
 
 func newTimed(b bridge) timedBridge {
@@ -59,11 +62,14 @@ func (b timedBridge) appendTimedState(buf []byte) []byte {
 		buf = be.AppendUint64(buf, g.since)
 		buf = be.AppendUint64(buf, g.due)
 	}
+	if b.change != nil {
+		buf = b.change.appendState(buf)
+	}
 	return buf
 }
 
 func (d *driver) timed(b timedBridge, e event) (timedBridge, []action, error) {
-	const fixed = 9 + 23 + 13
+	fixed := 9 + 23 + 13
 	n := len(b.ports)
 	if len(b.timers) != n {
 		return b, nil, errors.New("wrong number of port timers")
@@ -74,6 +80,13 @@ func (d *driver) timed(b timedBridge, e event) (timedBridge, []action, error) {
 			return b, nil, errors.New("wrong number of port states")
 		}
 		mode, perPort = fsmFrame, perPort+17
+	}
+	if c := b.change; c != nil {
+		if b.gates == nil || len(c.ack) != n || len(c.entries) > 255 {
+			return b, nil, errors.New("invalid topology state dimensions")
+		}
+		mode, perPort = changeFrame, perPort+1
+		fixed += 18 + 18*len(c.entries)
 	}
 	if n > 255 || len(e.data) > 65535-fixed-perPort*n {
 		return b, nil, errors.New("request exceeds wire format limits")
@@ -92,6 +105,11 @@ func (d *driver) timed(b timedBridge, e event) (timedBridge, []action, error) {
 	}
 	if b.gates != nil {
 		if err := checkGates(b, next, e, tx); err != nil {
+			return b, nil, err
+		}
+	}
+	if b.change != nil {
+		if err := checkChange(b, next, e, tx); err != nil {
 			return b, nil, err
 		}
 	}
@@ -130,12 +148,36 @@ func parseTimed(b timedBridge, raw []byte) (timedBridge, []action, error) {
 			next.gates[i] = portGate{phase: raw[0], since: be.Uint64(raw[1:]), due: be.Uint64(raw[9:])}
 			raw = raw[17:]
 		}
+		if b.change != nil {
+			next.change, raw, err = parseChange(raw, n)
+			if err != nil {
+				return b, nil, err
+			}
+		}
+		if len(raw) < 2*n+8 {
+			return b, nil, errors.New("short port controls")
+		}
 		for i := range next.gates {
 			if raw[0] > 1 || raw[1] > 1 {
 				return b, nil, fmt.Errorf("invalid port actions on %04x", state.ports[i].id)
 			}
 			next.gates[i].learn, next.gates[i].forward = raw[0] == 1, raw[1] == 1
 			raw = raw[2:]
+		}
+	}
+	var tcn uint16
+	if next.change != nil {
+		if len(raw) < 18 {
+			return b, nil, errors.New("short topology actions")
+		}
+		next.change.ageing = be.Uint64(raw)
+		tcn = be.Uint16(raw[8:])
+		raw = raw[10:]
+		if tcn != 0 {
+			if len(raw) < 12 || !slices.Equal(raw[:4], tcnFrame[:4]) {
+				return b, nil, errors.New("invalid TCN BPDU")
+			}
+			raw = raw[4:]
 		}
 	}
 	next.due = be.Uint64(raw)
@@ -147,5 +189,8 @@ func parseTimed(b timedBridge, raw []byte) (timedBridge, []action, error) {
 		return b, nil, err
 	}
 	next.bridge = state
+	if tcn != 0 {
+		tx = append(tx, action{tcn, tcnFrame})
+	}
 	return next, tx, nil
 }

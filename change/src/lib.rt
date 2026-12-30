@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Classic STP topology change, per-port acknowledgements and dynamic FDB.
+#![total]
+
+use fdb::Entry;
+use stp::{Fault, Role};
+use timed::{Input, Machine};
+use timers::{allowed, deadline};
+
+#[derive(Drop)]
+pub struct State {
+    pub machine: Machine,
+    pub tc: bool,
+    pub until: u64,
+    pub retry: u64,
+    pub ack: Vec<bool>,
+    pub entries: Vec<Entry>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event<'a> {
+    Start(u64),
+    Receive(u64, u16, &'a [u8]),
+    Advance(u64),
+    Disable(u64, u16),
+    Enable(u64, u16),
+    Learn(u64, u16, u64),
+}
+
+#[derive(Drop)]
+pub struct Output {
+    pub output: timed::Output,
+    pub ageing: u64,
+    pub tcn_port: u16,
+    pub tcn: [u8; 4],
+}
+
+/// Wrap an unstarted timed machine. Detection is enabled on every port.
+pub fn init(machine: Machine) -> Result<State, Fault> {
+    if machine.state.started { return Err(Fault::Invalid); }
+    let mut ack = Vec::new();
+    for _p in &machine.state.ports { ack.push(false); }
+    Ok(State { machine, tc: false, until: 0, retry: 0, ack, entries: Vec::new() })
+}
+
+/// IEEE 802.1D-1998 §9.3.3 ignores version and suffix on receive.
+pub fn tcn(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.tcn bytes.now }
+{
+    if bytes.len() < 4 { return false; }
+    bytes[0] == 0 && bytes[1] == 0 && bytes[3] == 128
+}
+
+pub fn notification() -> [u8; 4]
+    ensures { result ≡ [ 0, 0, 0, 128 ] }
+{
+    [0, 0, 0, 128]
+}
+
+fn detects(old: u8, next: u8, designated: bool) -> bool
+    ensures { result ≡ specs.detects old next designated }
+{
+    ((old == 3 || old == 4) && next < 2) || (designated && old != 4 && next == 4)
+}
+
+/// Only a root originates TC. Every detection restarts the 20 s + 15 s window.
+pub fn window(now: u64, old: u64, root: bool, detected: bool) -> Option<u64>
+    ensures { result ≡ specs.window now old root detected }
+{
+    if !root { return Some(0); }
+    if detected { return deadline(now, 8960); }
+    if old > now { Some(old) } else { Some(0) }
+}
+
+/// Use local Bridge Hello Time, independently of the learned Hello profile.
+/// Acknowledgement discharges earlier work. A fresh detection still needs a send.
+pub fn retry(now: u64, old: u64, root: bool, detected: bool, ack: bool) -> Option<u64>
+    ensures { result ≡ specs.retry now old root detected ack }
+{
+    if root { return Some(0); }
+    if !ack && old != 0 {
+        if old > now { return Some(old); }
+        return deadline(now, 512);
+    }
+    if detected { deadline(now, 512) } else { Some(0) }
+}
+
+fn own(role: Role) -> bool
+    ensures { result ≡ specs.own role }
+{
+    match role {
+        Role::Root => false,
+        Role::Blocked => false,
+        Role::Designated => true,
+    }
+}
+
+fn reply(role: Role, pending: bool, received: bool) -> bool
+    ensures { result ≡ specs.reply role pending received }
+{
+    own(role) && (pending || received)
+}
+
+fn flags(tc: bool, ack: bool) -> u8
+    ensures { result ≡ specs.flags tc ack }
+{
+    if tc {
+        if ack { 129 } else { 1 }
+    } else if ack { 128 } else { 0 }
+}
+
+fn earlier(a: u64, b: u64) -> u64
+    ensures { result ≡ specs.earlier a b }
+{
+    if a == 0 || (b != 0 && b < a) { b } else { a }
+}
+
+fn target(port: u16, now: u64, prior: u64, next: u64, ack: bool) -> u16
+    ensures { result ≡ specs.target port now prior next ack }
+{
+    if next != 0 && (prior <= now || ack) { port } else { 0 }
+}
+
+fn topology_flag(root: bool, active: bool, accepted: bool, latest: bool) -> bool
+    ensures { result ≡ specs.topology-flag root active accepted latest }
+{
+    if !root && accepted { latest } else { active }
+}
+
+fn due(s: &State) -> u64 {
+    let base = match timed::machine_deadline(&s.machine) {
+        Some(t) => t,
+        None => 0,
+    };
+    let age = fdb::ageing(s.tc, s.machine.state.delay);
+    let expiry = fdb::due(s.machine.state.now, age, &s.entries);
+    earlier(earlier(base, expiry), earlier(s.until, s.retry))
+}
+
+pub fn next_deadline(s: &State) -> Option<u64> {
+    let first = due(s);
+    if first == 0 { None } else { Some(first) }
+}
+
+fn phase(m: &Machine, id: u16) -> u8 {
+    for i in 0..m.state.ports.len() {
+        if i >= m.state.ports.len() || i >= m.gates.len() { return 0; }
+        if m.state.ports[i].id == id { return m.gates[i].phase; }
+    }
+    0
+}
+
+fn valid(s: &State) -> bool {
+    let b = &s.machine.state;
+    if s.ack.len() != b.ports.len() || s.machine.gates.len() != b.ports.len() { return false; }
+    if !b.started && (s.tc || s.retry != 0 || s.until != 0 || s.entries.len() != 0) { return false; }
+    if b.hello_at != 0 {
+        if s.retry != 0 || s.tc != (s.until != 0) { return false; }
+        if s.until != 0 && (s.until <= b.now || s.until - b.now > 8960) { return false; }
+    } else {
+        if s.until != 0 { return false; }
+        if s.retry != 0 && (s.retry <= b.now || s.retry - b.now > 512) { return false; }
+    }
+    for i in 0..s.ack.len() {
+        if i >= s.ack.len() || i >= b.ports.len() || i >= s.machine.gates.len() { return false; }
+        if s.ack[i] && (!b.started || b.ports[i].best.is_some() || s.machine.gates[i].phase == 0) {
+            return false;
+        }
+    }
+    if !fdb::valid(b.now, fdb::ageing(s.tc, b.delay), &s.entries) { return false; }
+    for &e in &s.entries {
+        if phase(&s.machine, e.port) < 3 { return false; }
+    }
+    true
+}
+
+// Re-evaluate against the roles after all simultaneous expirations.
+fn detection(s: &State, m: &Machine, o: &timed::Output, ingress: u16) -> Result<bool, Fault> {
+    let mut designated = false;
+    for &role in &o.actions.roles {
+        if own(role) { designated = true; }
+    }
+    for i in 0..m.gates.len() {
+        if i >= m.gates.len() || i >= s.machine.gates.len() || i >= m.state.ports.len()
+            || i >= o.actions.roles.len() { return Err(Fault::Invalid); }
+        if ingress == m.state.ports[i].id && own(o.actions.roles[i]) { return Ok(true); }
+        if detects(s.machine.gates[i].phase, m.gates[i].phase, designated) { return Ok(true); }
+    }
+    Ok(s.machine.state.started && s.machine.state.hello_at == 0 && o.actions.root_port == 0)
+}
+
+// Retain TCA through Hold. Clear it on an actual transmission or on loss
+// of the designated role. Never copy the upstream TCA to another LAN.
+fn decorate(s: &State, output: &mut timed::Output, ingress: u16, tc: bool)
+    -> Result<Vec<bool>, Fault>
+{
+    let mut ack = Vec::new();
+    let mut sent = 0;
+    for i in 0..s.ack.len() {
+        if i >= s.ack.len() || i >= s.machine.state.ports.len() || i >= output.actions.roles.len() {
+            return Err(Fault::Invalid);
+        }
+        let port = s.machine.state.ports[i].id;
+        let pending = reply(output.actions.roles[i], s.ack[i], ingress == port);
+        if sent < output.actions.send.len() && output.actions.send[sent].port == port {
+            let mut tx = output.actions.send[sent];
+            tx.payload[4] = flags(tc, pending);
+            output.actions.send[sent] = tx;
+            sent += 1;
+            ack.push(false);
+        } else {
+            ack.push(pending);
+        }
+    }
+    if sent != output.actions.send.len() { return Err(Fault::Invalid); }
+    Ok(ack)
+}
+
+fn learn(s: &State, m: &Machine, now: u64, age: u64, ingress: u16, mac: u64)
+    -> Vec<Entry>
+{
+    // Expire at the old boundary before considering a longer new lifetime.
+    let old_age = fdb::ageing(s.tc, s.machine.state.delay);
+    let mut kept = Vec::new();
+    for &entry in &s.entries {
+        if fdb::live(now, old_age, entry.seen) && phase(m, entry.port) >= 3 {
+            kept.push(entry);
+        }
+    }
+    let port = if ingress != 0 && phase(m, ingress) >= 3 { ingress } else { 0 };
+    fdb::update(now, age, &kept, mac, port)
+}
+
+fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
+    ensures { (x : _) → result ≡ Ok x → s.now.machine.state.now ≤ x.0.machine.state.now }
+{
+    if !valid(s) { return Err(Fault::Invalid); }
+    let (now, input, advance, incoming, observed, mac, received_flags) = match event {
+        Event::Start(t) => (t, Input::Start(t), false, 0, 0, 0, 0),
+        Event::Advance(t) => (t, Input::Advance(t), true, 0, 0, 0, 0),
+        Event::Disable(t, id) => (t, Input::Disable(t, id), false, 0, 0, 0, 0),
+        Event::Enable(t, id) => (t, Input::Enable(t, id), false, 0, 0, 0, 0),
+        Event::Learn(t, id, address) => {
+            if id == 0 || phase(&s.machine, id) == 0 || !fdb::source(address) {
+                return Err(Fault::Invalid);
+            }
+            (t, Input::Advance(t), false, 0, id, address, 0)
+        }
+        Event::Receive(t, id, bytes) => {
+            if id == 0 { return Err(Fault::Invalid); }
+            if tcn(bytes) {
+                (t, Input::Advance(t), false, id, 0, 0, 0)
+            } else {
+                let Some(b) = bpdu::decode(bytes) else { return Err(Fault::Invalid); };
+                (t, Input::Receive(t, id, bytes), false, 0, 0, 0, b.flags)
+            }
+        }
+    };
+    if !allowed(s.machine.state.now, now, due(s), advance) { return Err(Fault::Invalid); }
+    let (machine, mut result, accepted) = timed::propose(&s.machine, input, incoming)?;
+    let root = result.actions.root_port == 0;
+    let changed = detection(s, &machine, &result, incoming)?;
+    let Some(until) = window(now, s.until, root, changed) else { return Err(Fault::Overflow); };
+    // A former root transfers its active indication upstream. On a non-root
+    // only an accepted advertisement on the selected port can change TC/TCA.
+    let transfer = !root && s.until != 0;
+    let acknowledged = accepted && received_flags & 128 != 0;
+    let Some(retry) = retry(now, s.retry, root, changed || transfer, acknowledged)
+        else { return Err(Fault::Overflow); };
+    let tcn_port = target(result.actions.root_port, now, s.retry, retry, acknowledged);
+    let active = if root { until != 0 } else { s.tc };
+    let tc = topology_flag(root, active, accepted, received_flags & 1 != 0);
+    let ack = decorate(s, &mut result, incoming, tc)?;
+    let ageing = fdb::ageing(tc, machine.state.delay);
+    let entries = learn(s, &machine, now, ageing, observed, mac);
+    Ok((State { machine, tc, until, retry, ack, entries },
+        Output { output: result, ageing, tcn_port, tcn: notification() }))
+}
+
+/// Accept one explicit event. On failure even partial configuration sends
+/// and learning changes are discarded together with the proposed state.
+pub fn step(s: State, event: Event<'_>) -> (State, Result<Output, Fault>)
+    ensures { s.machine.state.now ≤ result.0.machine.state.now }
+    ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ s }
+{
+    match apply(&s, event) {
+        Err(e) => (s, Err(e)),
+        Ok((next, output)) => (next, Ok(output)),
+    }
+}

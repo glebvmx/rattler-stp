@@ -1,0 +1,58 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, ltb, not, true, ℕ, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.fdb.types use Entry
+from Rattle.fdb.specs use live, source, prune, insert, update
+
+-- Every retained record is live. Any record for the key being learned
+-- must point to the observed port and have exactly this observation tick.
+abbrev pub current : ℕ → ℕ → ℕ → ℕ → Entry → Bool
+current now age key port e = live now age e.seen &&
+    (not (eqb e.mac key) || (eqb e.port port && eqb e.seen now))
+
+abbrev pub clean : ℕ → ℕ → ℕ → ℕ → List Entry → Bool
+clean now age key port [] = true
+clean now age key port (e ∷ es) =
+    current now age key port e && clean now age key port es
+
+snoc : (now age key port : ℕ) (es : List Entry) (e : Entry) →
+    clean now age key port (es ++ [ e ]) ≡
+    (clean now age key port es && current now age key port e)
+snoc now age key port [] e = grind_qf
+snoc now age key port (x ∷ es) e = grind_qf (snoc now age key port es e)
+
+pruned : (now age key port : ℕ) (kept es : List Entry) →
+    clean now age key port kept ≡ true →
+    clean now age key port (prune now age key kept es) ≡ true
+pruned now age key port kept [] ok = ok
+pruned now age key port kept (e ∷ es) ok =
+    let take = not (eqb e.mac key) && live now age e.seen in
+    let next = cond take (kept ++ [ e ]) kept in
+    let valid : clean now age key port next ≡ true = grind_qf (snoc now age key port kept e) in
+    pruned now age key port next es valid
+
+inserted : (now age key port : ℕ) (item : Entry) (pending : Bool) (out es : List Entry) →
+    current now age key port item ≡ true → clean now age key port out ≡ true →
+    clean now age key port es ≡ true →
+    clean now age key port (insert item pending out es) ≡ true
+inserted now age key port item pending out [] fresh acc ok =
+    grind_qf (snoc now age key port out item)
+inserted now age key port item pending out (e ∷ es) fresh acc ok =
+    let before = pending && ltb item.mac e.mac in
+    let next = cond before (out ++ [ item ]) out in
+    let valid : clean now age key port (next ++ [ e ]) ≡ true =
+        grind_qf (snoc now age key port out item, snoc now age key port next e) in
+    inserted now age key port item (cond before false pending) (next ++ [ e ]) es fresh valid grind_qf
+
+pub fresh-table : (now age : ℕ) (es : List Entry) (mac port : ℕ) →
+    let learn = source mac && ltb 0 port && ltb 0 age in
+    clean now age (cond learn mac 0) port (update now age es mac port) ≡ true
+fresh-table now age es mac port =
+    let learn = source mac && ltb 0 port && ltb 0 age in
+    let key = cond learn mac 0 in
+    let item : Entry = record { mac = mac; port = port; seen = now; } in
+    let kept = prune now age key [] es in
+    let survivors = pruned now age key port [] es grind_qf in
+    let added : learn ≡ true → clean now age key port (insert item true [] kept) ≡ true =
+        λ accepted. inserted now age key port item true [] kept grind_qf grind_qf survivors in
+    grind_qf (survivors, added)

@@ -18,11 +18,15 @@ type timedMode struct {
 }
 
 var (
-	timers = timedMode{"timed", searchUntil, runUntil}
-	fsm    = timedMode{"fsm", runUntil, 31*helloTicks + 128}
+	timers  = timedMode{"timed", searchUntil, runUntil}
+	fsm     = timedMode{"fsm", runUntil, 31*helloTicks + 128}
+	changes = timedMode{"topology", 35*helloTicks + 128, 117*helloTicks + 128}
 )
 
 func (mode timedMode) init(b bridge) timedBridge {
+	if mode == changes {
+		return newChange(b)
+	}
 	if mode == fsm {
 		return newFSM(b)
 	}
@@ -33,6 +37,9 @@ func (b timedBridge) appendObserved(buf []byte) []byte {
 	buf = b.appendTimedState(buf)
 	for _, g := range b.gates {
 		buf = append(buf, boolByte(g.learn), boolByte(g.forward))
+	}
+	if b.change != nil {
+		buf = be.AppendUint64(buf, b.change.ageing)
 	}
 	buf = be.AppendUint64(buf, b.due)
 	buf = be.AppendUint64(buf, b.root)
@@ -45,6 +52,8 @@ func (b timedBridge) appendObserved(buf []byte) []byte {
 // clock as well as every local clock, deadline, pending flag and FIFO entry.
 func (s timedNetwork) key() string {
 	buf := be.AppendUint64(nil, s.now)
+	// The script itself is fixed for a fixture.
+	buf = be.AppendUint64(buf, uint64(len(s.admin)))
 	for _, b := range s.nodes {
 		buf = b.appendObserved(buf)
 	}
@@ -130,8 +139,11 @@ func (mode timedMode) search(d *driver, f fixture, budget int) (stats, error) {
 const preferredExpiry = silenceFrom - helloTicks + 1 + maxAgeTicks
 
 func (mode timedMode) checkpoint(s timedNetwork, f fixture, at uint64) error {
+	if mode == changes && (cut(f) || f.name == "tcn-retry") {
+		return checkScenario(s, f, at)
+	}
 	if !silence(f) || at < preferredExpiry-1 || at >= silenceUntil {
-		return s.stable(f.g, mode == fsm && at >= mode.horizon)
+		return s.stable(f.g, mode != timers && at >= mode.horizon)
 	}
 	x := f.g.to[0]
 	b := s.nodes[x.node]
@@ -155,14 +167,14 @@ func (mode timedMode) checkpoint(s timedNetwork, f fixture, at uint64) error {
 			b.cost != uint32(b.ports[alt].cost) || b.roles[alt] != rootPort {
 			return fmt.Errorf("did not promote the remaining parallel path")
 		}
-		if mode == fsm && (b.gates[alt].phase != listening || b.gates[alt].since != preferredExpiry) {
+		if mode != timers && (b.gates[alt].phase != listening || b.gates[alt].since != preferredExpiry) {
 			return fmt.Errorf("promoted backup did not start its own listening interval")
 		}
 	}
 	return nil
 }
 
-// Prefixes contain tick@c<channel> or tick@t<bridge>. For deterministic
+// Prefixes identify channels, timers or scripted endpoint events. For deterministic
 // fixtures, continue with the lowest eligible channel after the prefix.
 func (mode timedMode) simulate(d *driver, f fixture, prefix []string, r *rand.Rand, until uint64) (timedNetwork, []scheduled, error) {
 	s, err := mode.boot(d, f)
@@ -177,8 +189,13 @@ func (mode timedMode) simulate(d *driver, f fixture, prefix []string, r *rand.Ra
 		return s, nil, fmt.Errorf("boot replay diverged")
 	}
 	var path []scheduled
+	droppedAck := false
 	limits := []uint64{until}
-	if silence(f) {
+	if mode == changes && cut(f) {
+		limits = []uint64{linkDown - 1, linkUp - 1, until}
+	} else if mode == changes && f.name == "tcn-retry" {
+		limits = []uint64{retryTick - 1, retryTick, until}
+	} else if silence(f) {
 		limits = []uint64{searchUntil, preferredExpiry - 1, preferredExpiry, silenceUntil - 1, until}
 	} else if until > mode.horizon && (f.name == "pair" || f.name == "parallel" || f.name == "triangle") {
 		limits = []uint64{mode.horizon, until}
@@ -212,8 +229,13 @@ func (mode timedMode) simulate(d *driver, f fixture, prefix []string, r *rand.Ra
 				return s, path, err
 			}
 			i := chosen.index
-			if !chosen.timer {
+			if chosen.kind != advance {
 				i = f.g.to[i].node
+			}
+			if f.name == "tcn-retry" && i == 0 && chosen.at < retryTick {
+				for _, a := range tx {
+					droppedAck = droppedAck || a.data[4]&128 != 0
+				}
 			}
 			if !slices.Equal(tx, actual) || !slices.Equal(s.nodes[i].appendObserved(nil), replay.nodes[i].appendObserved(nil)) {
 				return s, path, fmt.Errorf("replay diverged at %s", chosen)
@@ -225,6 +247,9 @@ func (mode timedMode) simulate(d *driver, f fixture, prefix []string, r *rand.Ra
 	}
 	if len(path) < len(prefix) {
 		return s, path, fmt.Errorf("trace extends beyond tick %d", until)
+	}
+	if f.name == "tcn-retry" && !droppedAck {
+		return s, path, fmt.Errorf("no acknowledgement to drop")
 	}
 	if s.key() != replay.key() {
 		return s, path, fmt.Errorf("final replay diverged")
@@ -239,7 +264,11 @@ func (mode timedMode) run(d *driver, name, replay string, budget, count int, see
 	if count < 0 || (count > 0 && uint64(count-1) > math.MaxUint64-seed) {
 		return fmt.Errorf("invalid random seed range")
 	}
-	for _, f := range timedFixtures() {
+	fs := timedFixtures()
+	if mode == changes {
+		fs = append(fs, changeFixtures()...)
+	}
+	for _, f := range fs {
 		if name != "" && f.name != name {
 			continue
 		}
@@ -254,13 +283,20 @@ func (mode timedMode) run(d *driver, name, replay string, budget, count int, see
 		if replay != "" {
 			prefix = strings.Split(replay, ",")
 		}
-		end, path, err := mode.simulate(d, f, prefix, nil, mode.until)
+		until := mode.until
+		if mode == changes && !cut(f) && f.name != "tcn-retry" {
+			until = mode.horizon
+		}
+		end, path, err := mode.simulate(d, f, prefix, nil, until)
 		if err != nil {
 			return mode.witness(f, path, err)
 		}
-		fmt.Printf("%s %s horizon=%d events=%d replay=ok\n", mode.name, f.name, mode.until, len(path))
+		fmt.Printf("%s %s horizon=%d events=%d replay=ok\n", mode.name, f.name, until, len(path))
 		if name != "" {
 			for _, b := range end.nodes {
+				if c := b.change; c != nil {
+					fmt.Printf("bridge=%016x root=%016x tc=%t retry=%d ageing=%d entries=%d\n", b.id, b.root, c.tc, c.retry, c.ageing, len(c.entries))
+				}
 				for i, g := range b.gates {
 					fmt.Printf("bridge=%016x port=%04x phase=%s learn=%t forward=%t\n", b.id, b.ports[i].id, phaseName[g.phase], g.learn, g.forward)
 				}
@@ -281,7 +317,11 @@ func (mode timedMode) random(d *driver, count int, seed uint64) error {
 		k := seed + uint64(i)
 		r := rand.New(rand.NewPCG(k, 1))
 		f := fixture{"random", randomTopology(r)}
-		_, path, err := mode.simulate(d, f, nil, r, mode.until)
+		until := mode.until
+		if mode == changes {
+			until = mode.horizon
+		}
+		_, path, err := mode.simulate(d, f, nil, r, until)
 		if err != nil {
 			return fmt.Errorf("replay with -mode %s -random 1 -seed %d: %w", mode.name, k, err)
 		}

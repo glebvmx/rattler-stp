@@ -75,6 +75,12 @@ func checkGates(old, next timedBridge, e event, tx []action) error {
 	}
 	// BPDUs are control traffic, including while Listening or Learning.
 	for _, a := range tx {
+		if next.change != nil && a.data == tcnFrame {
+			if a.port != next.parent || a.port == 0 {
+				return fmt.Errorf("TCN on non-root port %04x", a.port)
+			}
+			continue
+		}
 		found := false
 		for i, p := range next.ports {
 			if p.id == a.port && next.roles[i] == designated {

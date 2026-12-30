@@ -1,0 +1,48 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, cond, eqb, false, length, leb, ltb, not, true, ℕ,
+    ◌&&◌, ◌||◌
+from native.List use get_or
+from Rattle.timers.specs use deadline
+from Rattle.stp.types use Role, Root, Designated, Blocked
+
+abbrev pub tcn : List ℕ → Bool
+tcn xs = not (ltb (length xs) 4) && eqb (get_or xs 0 0) 0 &&
+    eqb (get_or xs 1 0) 0 && eqb (get_or xs 3 0) 128
+
+abbrev pub detects : ℕ → ℕ → Bool → Bool
+detects old next designated =
+    ((eqb old 3 || eqb old 4) && ltb next 2) ||
+    (designated && not (eqb old 4) && eqb next 4)
+
+abbrev pub window : ℕ → ℕ → Bool → Bool → Option ℕ
+window now old root detected =
+    cond root (cond detected (deadline now 8960) (Some (cond (ltb now old) old 0))) (Some 0)
+
+abbrev pub retry : ℕ → ℕ → Bool → Bool → Bool → Option ℕ
+retry now old root detected ack =
+    cond root (Some 0)
+      (cond (not ack && not (eqb old 0))
+        (cond (ltb now old) (Some old) (deadline now 512))
+        (cond detected (deadline now 512) (Some 0)))
+
+abbrev pub own : Role → Bool
+own Root = false
+own Blocked = false
+own Designated = true
+
+abbrev pub reply : Role → Bool → Bool → Bool
+reply role pending received = own role && (pending || received)
+
+abbrev pub flags : Bool → Bool → ℕ
+flags tc ack = cond tc (cond ack 129 1) (cond ack 128 0)
+
+abbrev pub earlier : ℕ → ℕ → ℕ
+earlier a b = cond (eqb a 0 || (not (eqb b 0) && ltb b a)) b a
+
+abbrev pub target : ℕ → ℕ → ℕ → ℕ → Bool → ℕ
+target port now prior next ack =
+    cond (not (eqb next 0) && (leb prior now || ack)) port 0
+
+abbrev pub topology-flag : Bool → Bool → Bool → Bool → Bool
+topology-flag root active accepted latest = cond root active (cond accepted latest active)

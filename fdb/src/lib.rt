@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Dynamic filtering entries in ascending MAC order. Time is in 1/256 s.
+#![total]
+
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub mac: u64,
+    pub port: u16,
+    pub seen: u64,
+}
+
+/// During TC use the active Forward Delay. Normally retain for 300 seconds.
+pub fn ageing(tc: bool, delay: u16) -> u64
+    ensures { result ≡ specs.ageing tc delay }
+{
+    if tc { delay as u64 } else { 76800 }
+}
+
+/// Nonzero, individual 48-bit addresses. The first octet is the high octet.
+pub fn source(mac: u64) -> bool
+    ensures { result ≡ specs.source mac }
+{
+    mac != 0 && mac < 0x1000000000000 && mac & 0x010000000000 == 0
+}
+
+pub fn live(now: u64, age: u64, seen: u64) -> bool
+    ensures { result ≡ specs.live now age seen }
+{
+    seen <= now && now - seen < age
+}
+
+/// If expiry is beyond the clock range no representable tick can fire it.
+/// Keep the timestamp so a shorter ageing interval can still remove it.
+fn expiry(now: u64, age: u64, seen: u64) -> u64
+    ensures { result ≡ specs.expiry now age seen }
+{
+    if !live(now, age, seen) || seen > u64::MAX - age { return 0; }
+    seen + age
+}
+
+fn earlier(a: u64, b: u64) -> u64
+    ensures { result ≡ specs.earlier a b }
+{
+    if a == 0 || (b != 0 && b < a) { b } else { a }
+}
+
+/// Earliest representable future expiry, or zero for an idle timer.
+pub fn due(now: u64, age: u64, entries: &[Entry]) -> u64
+    ensures { result ≡ specs.due now age 0 entries.now }
+{
+    let mut first = 0;
+    for &e in entries {
+        first = earlier(first, expiry(now, age, e.seen));
+    }
+    first
+}
+
+pub fn valid(now: u64, age: u64, entries: &[Entry]) -> bool
+    ensures { result ≡ specs.valid now age entries.now }
+{
+    if entries.len() > 255 { return false; }
+    let mut previous = 0;
+    for &e in entries {
+        if e.mac <= previous || !source(e.mac) || e.port == 0 || !live(now, age, e.seen) {
+            return false;
+        }
+        previous = e.mac;
+    }
+    true
+}
+
+fn prune(now: u64, age: u64, entries: &[Entry], replace: u64) -> Vec<Entry>
+    ensures { result ≡ specs.prune now age replace [] entries.now }
+{
+    let mut kept = Vec::new();
+    for &e in entries {
+        if e.mac != replace && live(now, age, e.seen) {
+            kept.push(e);
+        }
+    }
+    kept
+}
+
+fn insert(item: Entry, entries: &[Entry]) -> Vec<Entry>
+    ensures { result ≡ specs.insert item true [] entries.now }
+{
+    let mut out = Vec::new();
+    let mut pending = true;
+    for &e in entries {
+        if pending && item.mac < e.mac {
+            out.push(item);
+            pending = false;
+        }
+        out.push(e);
+    }
+    if pending { out.push(item); }
+    out
+}
+
+/// The bridge supplies its validated table after filtering ports that lost
+/// learning permission. Pass (0, 0) to age without learning. Remove an older
+/// binding before testing capacity so a full table still supports MAC moves.
+pub fn update(now: u64, age: u64, entries: &[Entry], mac: u64, port: u16) -> Vec<Entry>
+    ensures { result ≡ specs.update now age entries.now mac port }
+{
+    if entries.len() > 255 { return Vec::new(); }
+    let learn = source(mac) && port != 0 && age != 0;
+    let kept = prune(now, age, entries, if learn { mac } else { 0 });
+    if !learn || kept.len() >= 255 { return kept; }
+    insert(Entry { mac, port, seen: now }, &kept)
+}

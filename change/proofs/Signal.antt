@@ -1,0 +1,71 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, false, true, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from Rattle.stp.types use Root, Blocked, Designated
+from Rattle.change.specs use tcn, detects, window, retry, reply, flags, target, topology-flag
+
+pub decode-tcn : (version : ℕ) (suffix : List ℕ) →
+    tcn (0 ∷ 0 ∷ version ∷ 128 ∷ suffix) ≡ true
+decode-tcn version suffix = grind_qf
+
+pub restart : (now old : ℕ) → now + 8960 ≤ 18446744073709551615 →
+    window now old true true ≡ Some (now + 8960)
+restart now old fits = grind_qf
+
+pub expired : (now old : ℕ) → old ≤ now → window now old true false ≡ Some 0
+expired now old ended = grind_qf
+
+pub no-retry-at-root : (now old : ℕ) (detected ack : Bool) →
+    retry now old true detected ack ≡ Some 0
+no-retry-at-root now old detected ack = grind_qf
+
+pub acknowledged : (now old : ℕ) → retry now old false false true ≡ Some 0
+acknowledged now old = grind_qf
+
+pub preserve : (now old : ℕ) (detected : Bool) → now < old →
+    retry now old false detected false ≡ Some old
+preserve now old detected early = grind_qf
+
+pub retransmit : (now : ℕ) (detected : Bool) → 0 < now → now + 512 ≤ 18446744073709551615 →
+    retry now now false detected false ≡ Some (now + 512)
+retransmit now detected positive fits = grind_qf
+
+pub retry-overflow : (now : ℕ) → 18446744073709551615 < now + 512 →
+    retry now 0 false true false ≡ None
+retry-overflow now late = grind_qf
+
+pub no-root-ack : (pending received : Bool) → reply Root pending received ≡ false
+no-root-ack pending received = grind_qf
+
+pub no-blocked-ack : (pending received : Bool) → reply Blocked pending received ≡ false
+no-blocked-ack pending received = grind_qf
+
+pub held-ack : (received : Bool) → reply Designated true received ≡ true
+held-ack received = grind_qf
+
+pub first-send : (now port next : ℕ) → retry now 0 false true false ≡ Some next →
+    target port now 0 next false ≡ port
+first-send now port next started = grind_qf
+
+pub no-early-repeat : (now old port next : ℕ) → now < old →
+    target port now old next false ≡ 0
+no-early-repeat now old port next early = grind_qf
+
+pub suppress-after-ack : (now old port next : ℕ) → retry now old false false true ≡ Some next →
+    target port now old next true ≡ 0
+suppress-after-ack now old port next stopped = grind_qf
+
+pub ignore-unaccepted : (active latest : Bool) →
+    topology-flag false active false latest ≡ active
+ignore-unaccepted active latest = grind_qf
+
+pub accept-root-update : (active latest : Bool) →
+    topology-flag false active true latest ≡ latest
+accept-root-update active latest = grind_qf
+
+pub start-forwarding : (old : ℕ) → old < 4 → detects old 4 true ≡ true
+start-forwarding old entering = grind_qf
+
+pub stop-learning : (next : ℕ) (designated : Bool) → next < 2 →
+    detects 3 next designated ≡ true
+stop-learning next designated blocked = grind_qf

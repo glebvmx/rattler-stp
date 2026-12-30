@@ -133,7 +133,7 @@ fn scheduled(mut out: Vec<u8>, deadline: Option<u64>, a: &Actions) -> Option<Vec
     actions(out, a)
 }
 
-fn machine_response(m: &timed::Machine, output: &timed::Output) -> Option<Vec<u8>> {
+fn machine_snapshot(m: &timed::Machine, output: &timed::Output) -> Option<Vec<u8>> {
     let count = m.state.ports.len();
     if m.gates.len() != count || output.controls.len() != count { return None; }
     let mut out = timed_snapshot(&m.state)?;
@@ -142,12 +142,37 @@ fn machine_response(m: &timed::Machine, output: &timed::Output) -> Option<Vec<u8
         out.extend_from_slice(&g.since.to_be_bytes());
         out.extend_from_slice(&g.due.to_be_bytes());
     }
-    // These are observations. Only the gate records feed back into the next request.
+    Some(out)
+}
+
+// Controls are observations. Only the snapshot feeds back into the next request.
+fn append_controls(out: &mut Vec<u8>, output: &timed::Output) {
     for c in &output.controls {
         out.push(if c.learn { 1 } else { 0 });
         out.push(if c.forward { 1 } else { 0 });
     }
-    scheduled(out, timed::machine_deadline(m), &output.actions)
+}
+
+fn change_response(s: &change::State, result: &change::Output) -> Option<Vec<u8>> {
+    if s.ack.len() != s.machine.state.ports.len() || s.entries.len() > 255 { return None; }
+    let mut out = machine_snapshot(&s.machine, &result.output)?;
+    out.push(if s.tc { 1 } else { 0 });
+    out.extend_from_slice(&s.until.to_be_bytes());
+    out.extend_from_slice(&s.retry.to_be_bytes());
+    for &ack in &s.ack {
+        out.push(if ack { 1 } else { 0 });
+    }
+    out.push(s.entries.len() as u8);
+    for e in &s.entries {
+        out.extend_from_slice(&e.mac.to_be_bytes());
+        out.extend_from_slice(&e.port.to_be_bytes());
+        out.extend_from_slice(&e.seen.to_be_bytes());
+    }
+    append_controls(&mut out, &result.output);
+    out.extend_from_slice(&result.ageing.to_be_bytes());
+    out.extend_from_slice(&result.tcn_port.to_be_bytes());
+    if result.tcn_port != 0 { out.extend_from_slice(&result.tcn); }
+    scheduled(out, change::next_deadline(s), &result.output.actions)
 }
 
 fn actions(mut out: Vec<u8>, a: &Actions) -> Option<Vec<u8>> {
@@ -197,16 +222,21 @@ fn timed_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn machine_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
-    let state = timed_state(s, &mut input)?;
+fn machine_state(s: State, input: &mut &[u8]) -> Option<timed::Machine> {
+    let state = timed_state(s, input)?;
     let mut gates = Vec::new();
     for _p in &state.ports {
-        let phase = byte(&mut input)?;
+        let phase = byte(input)?;
         if phase > 4 { return None; }
-        let since = wide(&mut input)?;
-        let due = wide(&mut input)?;
+        let since = wide(input)?;
+        let due = wide(input)?;
         gates.push(gate::Gate { phase, since, due });
     }
+    Some(timed::Machine { state, gates })
+}
+
+fn machine_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
+    let machine = machine_state(s, &mut input)?;
     let (kind, now, ingress) = event_header(&mut input)?;
     if (kind == 4 || kind == 5) && (ingress == 0 || input.len() != 0) { return None; }
     let event = match kind {
@@ -217,9 +247,53 @@ fn machine_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
         5 => timed::Input::Enable(now, ingress),
         _ => return None,
     };
-    let (next, result) = timed::machine_step(timed::Machine { state, gates }, event);
+    let (next, result) = timed::machine_step(machine, event);
     match result {
-        Ok(output) => machine_response(&next, &output),
+        Ok(output) => {
+            let mut out = machine_snapshot(&next, &output)?;
+            append_controls(&mut out, &output);
+            scheduled(out, timed::machine_deadline(&next), &output.actions)
+        }
+        Err(Fault::Invalid) => None,
+        Err(Fault::Overflow) => Some(vec![2u8]),
+    }
+}
+
+fn change_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
+    let machine = machine_state(s, &mut input)?;
+    let tc = flag(&mut input)?;
+    let until = wide(&mut input)?;
+    let retry = wide(&mut input)?;
+    let mut ack = Vec::new();
+    for _p in &machine.state.ports {
+        ack.push(flag(&mut input)?);
+    }
+    let count = byte(&mut input)?;
+    let mut entries = Vec::new();
+    for _i in 0..count {
+        let mac = wide(&mut input)?;
+        let port = short(&mut input)?;
+        let seen = wide(&mut input)?;
+        entries.push(fdb::Entry { mac, port, seen });
+    }
+    let snapshot = change::State { machine, tc, until, retry, ack, entries };
+    let (kind, now, ingress) = event_header(&mut input)?;
+    if (kind == 4 || kind == 5) && (ingress == 0 || input.len() != 0) { return None; }
+    let event = match kind {
+        0 => change::Event::Start(now),
+        1 => change::Event::Receive(now, ingress, input),
+        3 => change::Event::Advance(now),
+        4 => change::Event::Disable(now, ingress),
+        5 => change::Event::Enable(now, ingress),
+        6 => {
+            if ingress == 0 || input.len() != 8 { return None; }
+            change::Event::Learn(now, ingress, wide(&mut input)?)
+        }
+        _ => return None,
+    };
+    let (next, result) = change::step(snapshot, event);
+    match result {
+        Ok(output) => change_response(&next, &output),
         Err(Fault::Invalid) => None,
         Err(Fault::Overflow) => Some(vec![2u8]),
     }
@@ -227,6 +301,7 @@ fn machine_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
 
 fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
     let s = state(&mut input)?;
+    if mode == 0x40000000 { return change_request(s, input); }
     if mode == 0xc0000000 { return machine_request(s, input); }
     if mode == 0x80000000 { return timed_request(s, input); }
     let (kind, now, ingress) = event_header(&mut input)?;
@@ -284,7 +359,7 @@ fn main() -> u8 {
         let word = u32::from_be_bytes(header);
         let mode = word & 0xc0000000;
         let n = word & 0x3fffffff;
-        if mode == 0x40000000 || n > 65535 { return 2; }
+        if n > 65535 { return 2; }
         let mut body = vec![0u8; n as usize];
         if read_full(&mut body) != 0 { return 2; }
         let out = match request(&body, mode) {

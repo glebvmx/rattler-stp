@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. With no new event a TCA leaves retransmission armed.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    match change::retry(100, 512, false, false, true) {
+        Some(t) => if t == 512 { 1 } else { 0 },
+        None => 0,
+    }
+}

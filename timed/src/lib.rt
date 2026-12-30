@@ -244,8 +244,8 @@ fn announcement(mut b: Bpdu, v: Vector, ports: &[Port], now: u64) -> Option<Bpdu
 }
 
 fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool,
-              gates: &[Gate], disable: u16, enable: u16)
-    -> Result<(State, Actions), Fault>
+              gates: &[Gate], disable: u16, enable: u16, reply: u16)
+    -> Result<(State, Actions, bool), Fault>
     ensures { (x : _) → result ≡ Ok x → x.0.now ≡ now }
     ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
 {
@@ -295,7 +295,7 @@ fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool
             // This bridge now owns the designated information for the segment.
             p.best = None;
             p.expires = 0;
-            if generate || ingress == p.id || enable == p.id || p.pending {
+            if generate || ingress == p.id || enable == p.id || reply == p.id || p.pending {
                 p.pending = p.hold != 0;
                 if !p.pending {
                     if let Some(mut b) = message {
@@ -313,28 +313,28 @@ fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool
     }
     Ok((State { bridge: s.bridge, ports: next, now, started: true, hello_at,
             max_age: values.max_age, hello: values.hello, delay: values.delay },
-        Actions { root: v.root, cost: v.cost, root_port: v.local, roles, send }))
+        Actions { root: v.root, cost: v.cost, root_port: v.local, roles, send }, refreshed))
 }
 
-fn perform(s: &State, event: Event<'_>, gates: &[Gate], disable: u16, enable: u16)
-    -> Result<(State, Actions), Fault>
+fn perform(s: &State, event: Event<'_>, gates: &[Gate], disable: u16, enable: u16, reply: u16)
+    -> Result<(State, Actions, bool), Fault>
     ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
 {
     if !valid(s) { return Err(Fault::Invalid); }
     match event {
         Event::Start(now) => {
             if s.started { return Err(Fault::Invalid); }
-            transition(s, now, 0, None, false, gates, disable, enable)
+            transition(s, now, 0, None, false, gates, disable, enable, 0)
         }
         Event::Advance(now) => {
             if !s.started { return Err(Fault::Invalid); }
-            transition(s, now, 0, None, true, gates, disable, enable)
+            transition(s, now, 0, None, true, gates, disable, enable, reply)
         }
         Event::Receive(now, ingress, bytes) => {
             if !s.started || ingress == 0 { return Err(Fault::Invalid); }
             let Some(b) = decode(bytes) else { return Err(Fault::Invalid); };
             if !profile(b.hello, b.max_age, b.delay) { return Err(Fault::Invalid); }
-            transition(s, now, ingress, Some(b), false, gates, disable, enable)
+            transition(s, now, ingress, Some(b), false, gates, disable, enable, 0)
         }
     }
 }
@@ -344,9 +344,9 @@ pub fn step(state: State, event: Event<'_>) -> (State, Result<Actions, Fault>)
     ensures { state.now ≤ result.0.now }
     ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
 {
-    match perform(&state, event, &[], 0, 0) {
+    match perform(&state, event, &[], 0, 0, 0) {
         Err(e) => (state, Err(e)),
-        Ok((next, actions)) => (next, Ok(actions)),
+        Ok((next, actions, _)) => (next, Ok(actions)),
     }
 }
 
@@ -435,7 +435,12 @@ fn consistent(s: &State, v: Vector, p: Port, g: Gate) -> bool {
     eligible == (g.phase >= 2)
 }
 
-fn apply_input(m: &Machine, input: Input<'_>) -> Result<(Machine, Output), Fault>
+/// Borrow the previous machine so a caller can validate its additional
+/// timers before committing. A nonzero reply represents a TCN ingress
+/// and requests a designated transmission through the normal Hold path.
+/// The final bit indicates acceptance on the newly elected root port.
+pub fn propose(m: &Machine, input: Input<'_>, reply: u16)
+    -> Result<(Machine, Output, bool), Fault>
     ensures { (x : _) → result ≡ Ok x → m.now.state.now ≤ x.0.state.now }
 {
     let s = &m.state;
@@ -453,8 +458,10 @@ fn apply_input(m: &Machine, input: Input<'_>) -> Result<(Machine, Output), Fault
             (t, Event::Advance(t), id, 0, id, false)
         }
     };
+    if reply != 0 && !advance { return Err(Fault::Invalid); }
+    let target = if reply != 0 { reply } else { target };
     let tick = combined(due(s.hello_at, &s.ports), &m.gates);
-    if !allowed(s.now, now, tick, advance) { return Err(Fault::Invalid); }
+    if !allowed(s.now, now, tick, advance && reply == 0) { return Err(Fault::Invalid); }
     let previous = winner(s.now, s.bridge, &s.ports)?;
     let mut found = target == 0;
     for i in 0..s.ports.len() {
@@ -468,7 +475,7 @@ fn apply_input(m: &Machine, input: Input<'_>) -> Result<(Machine, Output), Fault
         }
     }
     if !found { return Err(Fault::Invalid); }
-    let (state, actions) = perform(s, event, &m.gates, disable, enable)?;
+    let (state, actions, refreshed) = perform(s, event, &m.gates, disable, enable, reply)?;
     let mut gates = Vec::new();
     let mut controls = Vec::new();
     for i in 0..m.gates.len() {
@@ -483,7 +490,7 @@ fn apply_input(m: &Machine, input: Input<'_>) -> Result<(Machine, Output), Fault
         controls.push(control);
         gates.push(g);
     }
-    Ok((Machine { state, gates }, Output { actions, controls }))
+    Ok((Machine { state, gates }, Output { actions, controls }, refreshed))
 }
 
 /// Election and gate updates commit together, including simultaneous deadlines.
@@ -491,8 +498,8 @@ pub fn machine_step(m: Machine, input: Input<'_>) -> (Machine, Result<Output, Fa
     ensures { m.state.now ≤ result.0.state.now }
     ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ m }
 {
-    match apply_input(&m, input) {
+    match propose(&m, input, 0) {
         Err(e) => (m, Err(e)),
-        Ok((next, output)) => (next, Ok(output)),
+        Ok((next, output, _)) => (next, Ok(output)),
     }
 }

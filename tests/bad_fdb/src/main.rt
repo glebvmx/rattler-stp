@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. An entry learned at tick 5 is still live at its TC deadline.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    if fdb::live(3845, fdb::ageing(true, 3840), 5) { 1 } else { 0 }
+}

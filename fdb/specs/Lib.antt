@@ -1,0 +1,54 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, cond, eqb, false, leb, length, ltb, not, true, ℕ,
+    ◌&&◌, ◌||◌, ◌++◌, ◌+◌, ◌∷◌
+from Rattle.fdb.types use Entry
+
+abbrev pub ageing : Bool → ℕ → ℕ
+ageing tc delay = cond tc delay 76800
+
+abbrev pub source : ℕ → Bool
+source mac = ltb 0 mac && ltb mac 281474976710656 && eqb (bit_and mac 1099511627776) 0
+
+abbrev pub live : ℕ → ℕ → ℕ → Bool
+live now age seen = leb seen now && ltb now (seen + age)
+
+abbrev pub expiry : ℕ → ℕ → ℕ → ℕ
+expiry now age seen =
+    cond (live now age seen && leb (seen + age) 18446744073709551615) (seen + age) 0
+
+abbrev pub earlier : ℕ → ℕ → ℕ
+earlier a b = cond (eqb a 0 || (not (eqb b 0) && ltb b a)) b a
+
+abbrev pub due : ℕ → ℕ → ℕ → List Entry → ℕ
+due now age first [] = first
+due now age first (e ∷ es) = due now age (earlier first (expiry now age e.seen)) es
+
+abbrev pub ordered : ℕ → ℕ → ℕ → List Entry → Bool
+ordered now age previous [] = true
+ordered now age previous (e ∷ es) =
+    ltb previous e.mac && source e.mac && ltb 0 e.port && live now age e.seen &&
+      ordered now age e.mac es
+
+abbrev pub valid : ℕ → ℕ → List Entry → Bool
+valid now age entries = leb (length entries) 255 && ordered now age 0 entries
+
+abbrev pub prune : ℕ → ℕ → ℕ → List Entry → List Entry → List Entry
+prune now age replace kept [] = kept
+prune now age replace kept (e ∷ es) =
+    prune now age replace (cond (not (eqb e.mac replace) && live now age e.seen)
+      (kept ++ [ e ]) kept) es
+
+abbrev pub insert : Entry → Bool → List Entry → List Entry → List Entry
+insert item pending out [] = cond pending (out ++ [ item ]) out
+insert item pending out (e ∷ es) =
+    let before = pending && ltb item.mac e.mac in
+    insert item (cond before false pending) ((cond before (out ++ [ item ]) out) ++ [ e ]) es
+
+abbrev pub update : ℕ → ℕ → List Entry → ℕ → ℕ → List Entry
+update now age entries mac port =
+    let learn = source mac && ltb 0 port && ltb 0 age in
+    let kept = prune now age (cond learn mac 0) [] entries in
+    cond (leb (length entries) 255)
+        (cond (learn && ltb (length kept) 255)
+            (insert (record { mac = mac; port = port; seen = now; }) true [] kept) kept) []
