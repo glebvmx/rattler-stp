@@ -3,5 +3,5 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "bad_rapid",
     tags = ["manual"],
-    deps = ["//rapid:rapid"],
+    deps = ["//rapid:rapid", "@rattle//library/std"],
 )
