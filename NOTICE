@@ -1,0 +1,15 @@
+rattler-stp
+Copyright 2026 glebvmx
+
+Rattle
+Copyright 2026 Anthropic PBC
+This product includes software developed at Anthropic PBC.
+The driver uses the stream I/O patterns from Rattle's cat and exprc examples.
+https://github.com/glebvmx/rattler/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+Build and verification patterns follow the Apache-2.0 projects
+rattle-acl-engine and rattle-rnd by Gleb Orlioglo (glebvmx).
+https://github.com/glebvmx/rattle-acl-engine
+https://github.com/glebvmx/rattle-rnd
+
+The compiler, proof checker and IEEE standard are external to this source package.

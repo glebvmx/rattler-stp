@@ -1,0 +1,12 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.election.crate.given use elect-given
+from Rattle.election.specs use scan, elect as winner
+from std.Path use ◌≡◌
+
+abbrev pub elect {𝓁} : elect-given {𝓁, _}
+elect = record {
+  loop-candidate = λ now. scan now.best now.candidate-iterator ≡ winner now.xs.now;
+}

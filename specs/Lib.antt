@@ -1,0 +1,44 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    Bool, true, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, ltb, not, ℕ, ◌&&◌, ◌++◌, ◌∷◌
+from Rattle.bpdu.types use Bpdu
+from Rattle.election.specs use Vector, add_cost, better, elect
+from Rattle.stp.types use Port, Fault, Overflow
+
+-- Information transmitted on a LAN has no receiving port or local cost.
+abbrev pub message : Bpdu → Vector
+message b = record {
+    root = b.root; cost = b.cost; sender = b.sender; port = b.port; local = 0;
+}
+
+abbrev pub designated : Bpdu → Option Bpdu → Bool
+designated ours None = true
+designated ours (Some b) = better (message ours) (message b)
+
+abbrev pub candidate : ℕ → Port → Result (Option Vector) Fault
+candidate bridge p = elim p.best [
+    None ↦ Ok None
+  | Some b ↦ elim (add_cost b.cost p.cost) [
+        None ↦ Err Overflow
+      | Some cost ↦ cond (ltb b.root bridge && not (eqb b.sender bridge))
+          (Ok (Some (record {
+            root = b.root; cost = cost; sender = b.sender; port = b.port; local = p.id;
+          }))) (Ok None)
+    ]
+]
+
+abbrev pub finish : ℕ → List Vector → Result Vector Fault
+finish bridge vs = elim (elect vs) [
+    Some v ↦ Ok v
+  | None ↦ Ok (record {
+      root = bridge; cost = 0; sender = bridge; port = 0; local = 0;
+    })
+]
+
+abbrev pub scan : ℕ → List Vector → List Port → Result Vector Fault
+scan bridge vs [] = finish bridge vs
+scan bridge vs (p ∷ rest) = elim (candidate bridge p) [
+    Err e ↦ Err e
+  | Ok None ↦ scan bridge vs rest
+  | Ok (Some v) ↦ scan bridge (vs ++ [ v ]) rest
+]

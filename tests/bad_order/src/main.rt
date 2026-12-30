@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// Negative control. A higher local ID cannot win this tie.
+#![total]
+use election::{Vector, better};
+
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    let a = Vector { root: 1, cost: 4, sender: 2, port: 1, local: 2 };
+    let b = Vector { root: 1, cost: 4, sender: 2, port: 1, local: 1 };
+    if better(a, b) { 1 } else { 0 }
+}

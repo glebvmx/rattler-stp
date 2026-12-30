@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+#![total]
+
+use core::marker::Model;
+
+/// Bridge IDs are priority followed by the MAC address in network order.
+/// For received information, cost includes the local port cost and local
+/// identifies the receiving port. Use local = 0 on both sides to compare
+/// just the four fields transmitted in a Configuration BPDU.
+#[derive(Clone, Copy)]
+pub struct Vector {
+    pub root: u64,
+    pub cost: u32,
+    pub sender: u64,
+    pub port: u16,
+    pub local: u16,
+}
+
+impl Model for Vector {
+    ghost Value = { specs.Vector };
+    ghost Vector = {
+        λ root cost sender port local. record {
+            root = root; cost = cost; sender = sender; port = port; local = local;
+        }
+    };
+}
+
+/// Strict priority. Equal information can still be refreshed by the caller.
+pub fn better(a: Vector, b: Vector) -> bool
+    ensures { result ≡ specs.better a b }
+{
+    if a.root != b.root { return a.root < b.root; }
+    if a.cost != b.cost { return a.cost < b.cost; }
+    if a.sender != b.sender { return a.sender < b.sender; }
+    if a.port != b.port { return a.port < b.port; }
+    a.local < b.local
+}
+
+fn offer(best: Option<Vector>, next: Vector) -> Option<Vector>
+    ensures { result ≡ specs.offer best next }
+{
+    match best {
+        None => Some(next),
+        Some(old) => {
+            if better(old, next) { Some(old) } else { Some(next) }
+        }
+    }
+}
+
+/// Scan eligible root-port candidates in arbitrary order. None iff empty.
+pub fn elect(xs: &[Vector]) -> Option<Vector>
+    ensures { result ≡ specs.elect xs.now }
+{
+    let mut best = None;
+    for &candidate in xs {
+        best = offer(best, candidate);
+    }
+    best
+}
+
+/// Overflow cannot improve the advertised path cost by wrapping to zero.
+pub fn add_cost(a: u32, b: u16) -> Option<u32>
+    ensures { result ≡ specs.add_cost a b }
+{
+    let sum = (a as u64) + (b as u64);
+    if sum > 4294967295 { return None; }
+    Some(sum as u32)
+}

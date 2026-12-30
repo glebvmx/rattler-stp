@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bad_order",
+    tags = ["manual"],
+    deps = ["//election:election"],
+)

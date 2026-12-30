@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Negative control. The overflowing sum has no representable value.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    match election::add_cost(4294967295, 1) {
+        None => 0,
+        Some(_) => 1,
+    }
+}

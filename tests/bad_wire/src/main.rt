@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+// Negative control. A cost of 1 occupies the last byte of the cost field.
+#![total]
+use bpdu::{Bpdu, encode};
+
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    let b = Bpdu {
+        root: 1, cost: 1, sender: 2, port: 32769,
+        flags: 0, age: 0, max_age: 5120, hello: 512, delay: 3840,
+    };
+    encode(b)[13]
+}

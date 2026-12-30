@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Static, lossless Configuration BPDU model. The caller owns the event queue.
+#![total]
+
+use bpdu::{Bpdu, decode, encode};
+use election::{Vector, add_cost, better, elect};
+
+#[derive(Clone, Copy)]
+pub struct Port {
+    pub id: u16,
+    pub cost: u16,
+    pub best: Option<Bpdu>,
+}
+
+#[derive(Drop)]
+pub struct State {
+    pub bridge: u64,
+    pub ports: Vec<Port>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event<'a> {
+    Start(u64),
+    Receive(u64, u16, &'a [u8]),
+}
+
+#[derive(Clone, Copy)]
+pub enum Fault { Invalid, Overflow }
+
+#[derive(Clone, Copy)]
+pub enum Role { Blocked, Root, Designated }
+
+#[derive(Clone, Copy)]
+pub struct Transmission {
+    pub port: u16,
+    pub payload: [u8; 35],
+}
+
+/// A role snapshot in port order, followed by the messages to deliver.
+#[derive(Drop)]
+pub struct Actions {
+    pub root: u64,
+    pub cost: u32,
+    pub root_port: u16,
+    pub roles: Vec<Role>,
+    pub send: Vec<Transmission>,
+}
+
+fn valid(ports: &[Port]) -> bool {
+    let mut previous = 0;
+    let mut used = [false; 256];
+    for &p in ports {
+        let number = (p.id & 255) as usize;
+        if number == 0 || number >= 256 || p.id <= previous || p.cost == 0 {
+            return false;
+        }
+        if used[number] { return false; }
+        used[number] = true;
+        previous = p.id;
+        if let Some(b) = p.best {
+            if b.port & 255 == 0 || b.age >= b.max_age || b.flags & 126 != 0 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// An initial state has no received information.
+pub fn init(bridge: u64, ports: Vec<Port>) -> Result<State, Fault> {
+    if !valid(&ports) { return Err(Fault::Invalid); }
+    for p in &ports {
+        if p.best.is_some() { return Err(Fault::Invalid); }
+    }
+    Ok(State { bridge, ports })
+}
+
+fn message(b: Bpdu) -> Vector
+    ensures { result ≡ specs.message b }
+{
+    Vector { root: b.root, cost: b.cost, sender: b.sender, port: b.port, local: 0 }
+}
+
+fn update(ports: &[Port], ingress: u16, received: Bpdu) -> Result<Vec<Port>, Fault> {
+    let mut out = Vec::new();
+    let mut found = false;
+    for &p in ports {
+        let mut best = p.best;
+        if p.id == ingress {
+            found = true;
+            if add_cost(received.cost, p.cost).is_none() { return Err(Fault::Overflow); }
+            let accept = match best {
+                None => true,
+                Some(old) => better(message(received), message(old)),
+            };
+            if accept { best = Some(received); }
+        }
+        out.push(Port { id: p.id, cost: p.cost, best });
+    }
+    if !found { return Err(Fault::Invalid); }
+    Ok(out)
+}
+
+fn candidate(bridge: u64, p: Port) -> Result<Option<Vector>, Fault>
+    ensures { result ≡ specs.candidate bridge p }
+{
+    let Some(b) = p.best else { return Ok(None); };
+    let Some(cost) = add_cost(b.cost, p.cost) else { return Err(Fault::Overflow); };
+    if b.root < bridge && b.sender != bridge {
+        return Ok(Some(Vector {
+            root: b.root, cost, sender: b.sender, port: b.port, local: p.id,
+        }));
+    }
+    Ok(None)
+}
+
+pub fn winner(bridge: u64, ports: &[Port]) -> Result<Vector, Fault>
+    ensures { result ≡ specs.scan bridge [] ports.now }
+{
+    let mut candidates = Vec::new();
+    for &p in ports {
+        match candidate(bridge, p) {
+            Err(e) => return Err(e),
+            Ok(None) => {}
+            Ok(Some(v)) => candidates.push(v),
+        }
+    }
+    match elect(&candidates) {
+        Some(v) => Ok(v),
+        None => Ok(Vector { root: bridge, cost: 0, sender: bridge, port: 0, local: 0 }),
+    }
+}
+
+pub fn designated(ours: Bpdu, best: Option<Bpdu>) -> bool
+    ensures { result ≡ specs.designated ours best }
+{
+    match best {
+        None => true,
+        Some(b) => better(message(ours), message(b)),
+    }
+}
+
+fn actions(bridge: u64, ports: &[Port], v: Vector, announce: bool) -> Actions {
+    let mut roles = Vec::new();
+    let mut send = Vec::new();
+    for &p in ports {
+        // Static model. Times are encoded but no timers run in this release.
+        let ours = Bpdu {
+            root: v.root, cost: v.cost, sender: bridge, port: p.id,
+            flags: 0, age: 0, max_age: 5120, hello: 512, delay: 3840,
+        };
+        if v.local == p.id {
+            roles.push(Role::Root);
+        } else if designated(ours, p.best) {
+            roles.push(Role::Designated);
+            if announce {
+                send.push(Transmission { port: p.id, payload: encode(ours) });
+            }
+        } else {
+            roles.push(Role::Blocked);
+        }
+    }
+    Actions { root: v.root, cost: v.cost, root_port: v.local, roles, send }
+}
+
+fn receive(state: &State, ingress: u16, bytes: &[u8]) -> Result<(State, Actions), Fault> {
+    let Some(b) = decode(bytes) else { return Err(Fault::Invalid); };
+    let old = winner(state.bridge, &state.ports)?;
+    let ports = update(&state.ports, ingress, b)?;
+    let new = winner(state.bridge, &ports)?;
+    let changed = old.root != new.root || old.cost != new.cost;
+    let result = actions(state.bridge, &ports, new, changed);
+    Ok((State { bridge: state.bridge, ports }, result))
+}
+
+/// Logical time is carried explicitly and has no effect before timers exist.
+/// On failure the caller receives the original state and no transmissions.
+pub fn step(state: State, event: Event<'_>) -> (State, Result<Actions, Fault>) {
+    if !valid(&state.ports) { return (state, Err(Fault::Invalid)); }
+    match event {
+        Event::Start(_) => {
+            let result = match winner(state.bridge, &state.ports) {
+                Ok(v) => Ok(actions(state.bridge, &state.ports, v, true)),
+                Err(e) => Err(e),
+            };
+            (state, result)
+        }
+        Event::Receive(_, id, bytes) => {
+            match receive(&state, id, bytes) {
+                Ok((next, result)) => (next, Ok(result)),
+                Err(e) => (state, Err(e)),
+            }
+        }
+    }
+}

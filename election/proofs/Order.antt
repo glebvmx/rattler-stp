@@ -1,0 +1,84 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.List use get_or
+from Rattle.election.specs use Vector, key, lex, better, Le, add_cost
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, none
+from std.Path use refl, ◌≡◌
+
+-- Work at arbitrary key length so the order proof does not depend on the
+-- particular priority values, cost range or number of tie breakers.
+lex-self : (xs : List ℕ) → lex xs xs ≡ false
+lex-self [] = refl
+lex-self (x ∷ xs) = grind_qf (lex-self xs)
+
+lex-both : (xs ys : List ℕ) → lex xs ys ≡ false → lex ys xs ≡ false → xs ≡ ys
+lex-both [] [] p q = refl
+lex-both [] (_ ∷ _) p q = cc
+lex-both (_ ∷ _) [] p q = cc
+lex-both (x ∷ xs) (y ∷ ys) p q =
+  let same : x ≡ y = grind_qf in
+  let rest = lex-both xs ys grind_qf grind_qf in
+  λ i. same i ∷ rest i
+
+lex-chain : (xs ys zs : List ℕ) →
+    lex ys xs ≡ false → lex zs ys ≡ false → lex zs xs ≡ false
+lex-chain [] ys zs p q = lex-empty zs
+  where
+    lex-empty : (us : List ℕ) → lex us [] ≡ false
+    lex-empty [] = refl
+    lex-empty (_ ∷ _) = refl
+lex-chain (_ ∷ _) [] zs p q = cc
+lex-chain (_ ∷ _) (_ ∷ _) [] p q = cc
+lex-chain (x ∷ xs) (y ∷ ys) (z ∷ zs) p q = grind_qf (lex-chain xs ys zs)
+
+lex-either : (xs ys : List ℕ) → (lex ys xs ≡ false) ⊎ (lex xs ys ≡ false)
+lex-either [] [] = inl refl
+lex-either [] (_ ∷ _) = inl refl
+lex-either (_ ∷ _) [] = inr refl
+lex-either (x ∷ xs) (y ∷ ys) = grind_qf (lex-either xs ys)
+
+pub reflexive : (x : Vector) → Le x x
+reflexive x = lex-self (key x)
+
+pub antisymmetric : (x y : Vector) → Le x y → Le y x → x ≡ y
+antisymmetric x y xy yx =
+  let keys = lex-both (key x) (key y) yx xy in
+  λ i. record {
+    root = get_or (keys i) 0 0;
+    cost = get_or (keys i) 1 0;
+    sender = get_or (keys i) 2 0;
+    port = get_or (keys i) 3 0;
+    local = get_or (keys i) 4 0;
+  }
+
+pub transitive : (x y z : Vector) → Le x y → Le y z → Le x z
+transitive x y z = lex-chain (key x) (key y) (key z)
+
+pub total : (x y : Vector) → Le x y ⊎ Le y x
+total x y = lex-either (key x) (key y)
+
+pub strict-le : (x y : Vector) → better x y ≡ true → Le x y
+strict-le x y lt = elim (total x y) [ inl le ↦ le | inr ge ↦ cc ]
+
+pub cost-fits : (a b : ℕ) → a + b ≤ 4294967295 → add_cost a b ≡ some (a + b)
+cost-fits a b fits = grind_qf
+
+pub cost-overflow : (a b : ℕ) → 4294967295 < a + b → add_cost a b ≡ none
+cost-overflow a b overflow = grind_qf
+
+-- In particular, setting both receiving Port IDs to zero compares the
+-- four on-wire fields in exactly the same order.
+pub wire-order : (x y : Vector) → x.local ≡ y.local →
+    better x y ≡ lex [ x.root, x.cost, x.sender, x.port ] [ y.root, y.cost, y.sender, y.port ]
+wire-order x y same = grind_qf
+
+-- Only a complete tie in the information and path metric reaches this test.
+pub local-tie : (x y : Vector) → x.root ≡ y.root → x.cost ≡ y.cost →
+    x.sender ≡ y.sender → x.port ≡ y.port → x.local < y.local → better x y ≡ true
+local-tie x y root cost sender port lt = grind_qf
+
+pub positive-cost : (a b c : ℕ) → 0 < b → add_cost a b ≡ some c → a < c
+positive-cost a b c positive sum = grind_qf

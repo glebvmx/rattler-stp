@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Run from a reviewed checkout on an isolated Linux x86-64 machine.
+set -euo pipefail
+umask 077
+export LC_ALL=C GOTOOLCHAIN=local GOPROXY=off GOWORK=off GOENV=off CGO_ENABLED=0
+export GOFLAGS=
+: "${RATTLE_ROOT:?path to the external rattle Bazel module}"
+: "${BAZEL_ROOT:?private writable directory outside the checkout}"
+: "${EXPECTED_SHA:?reviewed commit}"
+[[ $EXPECTED_SHA =~ ^[a-f0-9]{40}$ ]]
+root=$(pwd -P)
+tools=$(realpath -e "$RATTLE_ROOT/..")
+work=$(realpath -e "$BAZEL_ROOT")
+[[ "$work/" != "$root/"* ]]
+mkdir -p "$work"/{output-user-root,output-base,repository-cache,evidence}
+exec 9>"$work/verify.lock"
+flock -n 9 || { echo 'verification is busy' >&2; exit 1; }
+out="$work/evidence/$EXPECTED_SHA"
+mkdir -p "$out"
+test ! -e "$out/receipt"
+check_inputs() {
+    test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+    test -z "$(git status --porcelain --untracked-files=all)"
+    test "$(git -C "$tools" rev-parse HEAD)" = 3237c1496bb7566637d2bacf51c67d8c984d4e56
+    test -z "$(git -C "$tools" status --porcelain --untracked-files=all)"
+    (cd "$tools" && sha256sum --strict -c "$root/ci/toolchain.sha256")
+    echo "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  $(command -v bazel)" | sha256sum --strict -c -
+}
+check_inputs
+go version
+bash ci/portable.sh
+build() {
+    bazel --output_user_root="$work/output-user-root" --output_base="$work/output-base" \
+        build --override_module="rattle=$tools/rattle" --repository_cache="$work/repository-cache" \
+        --repository_disable_download --jobs=1 --color=no --curses=no --show_progress_rate_limit=30 "$@" 9>&-
+}
+build //codec:bpdu //election:election //:stp //driver:driver
+cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
+(
+    cd bazel-bin
+    for crate in codec/bpdu election/election stp driver/driver; do
+        for ext in contracts theorem typing; do
+            test -s "$crate.$ext"
+            sha256sum "$crate.$ext"
+        done
+    done
+    cmp driver/driver driver/driver.verdict
+    test ! -s driver/driver.verdict.axioms
+    sha256sum driver/driver.verdict
+) > "$out/proofs.sha256"
+for name in bad_cost bad_order bad_wire; do
+    log="$out/$name.log"
+    if build "//tests/$name:$name" >"$log" 2>&1; then
+        echo "False postcondition accepted in $name" >&2
+        exit 1
+    fi
+    grep -q "Checking the theorem of .*:$name failed" "$log"
+    grep -q 'goal returns, line .*result ≡ 1' "$log"
+    grep -q 'found 1 error' "$log"
+    echo "Rejected $name"
+done
+export STP_DRIVER="$root/bazel-bin/driver/driver"
+go test -timeout=20m -count=1 -v ./sim | tee "$out/tests.log"
+for t in codec configuration local_tie overflow budget networks; do
+    grep -q -- "--- PASS: TestRattler/$t " "$out/tests.log"
+done
+grep -q '^random cases=1000 first_seed=1 .* replay=ok$' "$out/tests.log"
+check_inputs
+(cd bazel-bin && sha256sum --strict -c "$out/proofs.sha256")
+printf '%s proofs=%s\n' "$EXPECTED_SHA" "$(sha256sum < "$out/proofs.sha256" | cut -d' ' -f1)" >"$out/receipt"
+cat "$out/receipt"

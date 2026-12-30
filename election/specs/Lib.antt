@@ -1,0 +1,59 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, Mem, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub record Vector : Type 0 where
+  pub root : ℕ
+  pub cost : ℕ
+  pub sender : ℕ
+  pub port : ℕ
+  pub local : ℕ
+
+abbrev pub key : Vector → List ℕ
+key x = [ x.root, x.cost, x.sender, x.port, x.local ]
+
+abbrev pub lex : List ℕ → List ℕ → Bool
+lex [] [] = false
+lex [] (_ ∷ _) = true
+lex (_ ∷ _) [] = false
+lex (x ∷ xs) (y ∷ ys) = cond (eqb x y) (lex xs ys) (ltb x y)
+
+abbrev pub better : Vector → Vector → Bool
+better x y = lex (key x) (key y)
+
+-- x is at least as good as y precisely when y does not outrank x.
+abbrev pub Le : Vector → Vector → Type 0
+Le x y = better y x ≡ false
+
+abbrev pub choose : Vector → Vector → Vector
+choose x y = cond (better x y) x y
+
+abbrev pub offer : Option Vector → Vector → Option Vector
+offer none x = some x
+offer (some y) x = some (choose y x)
+
+abbrev pub scan : Option Vector → List Vector → Option Vector
+scan best [] = best
+scan best (x ∷ xs) = scan (offer best x) xs
+
+abbrev pub elect : List Vector → Option Vector
+elect xs = scan none xs
+
+abbrev pub Lower : List Vector → Vector → Type 0
+Lower xs w = (v : Vector) → Mem v xs → Le w v
+
+abbrev pub WinnerAt : List Vector → ℕ → Vector → Type 0
+WinnerAt xs i w = (get_elem? xs i ≡ some w) × Lower xs w
+
+-- Different entries have different receiving Port IDs.
+abbrev pub DistinctPorts : List Vector → Type 0
+DistinctPorts xs = (i j : ℕ) (x y : Vector) → get_elem? xs i ≡ some x →
+  get_elem? xs j ≡ some y → x.local ≡ y.local → i ≡ j
+
+abbrev pub add_cost : ℕ → ℕ → Option ℕ
+add_cost a b = cond (leb (a + b) 4294967295) (some (a + b)) none

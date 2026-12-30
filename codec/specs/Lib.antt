@@ -1,0 +1,62 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], bit_and, cond, eqb, length, ltb, ℕ,
+    ◌%◌, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.bpdu.types use Bpdu
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from native.List use get_or
+
+-- Each field has its prescribed width since the model uses natural numbers.
+pub record Valid (b : Bpdu) : Type 0 where
+    pub root : b.root < 2 ^ 64
+    pub cost : b.cost < 2 ^ 32
+    pub sender : b.sender < 2 ^ 64
+    pub port : b.port < 2 ^ 16
+    pub flags : b.flags < 2 ^ 8
+    pub age : b.age < 2 ^ 16
+    pub max_age : b.max_age < 2 ^ 16
+    pub hello : b.hello < 2 ^ 16
+    pub delay : b.delay < 2 ^ 16
+    pub canonical : bit_and b.flags 129 ≡ b.flags
+    pub numbered : b.port % 256 ≢ 0
+    pub fresh : b.age < b.max_age
+
+abbrev pub encode : Bpdu → List ℕ
+encode b =
+    [ 0, 0, 0, 0, bit_and b.flags 129 ] ++
+    big_endian 8 b.root ++ big_endian 4 b.cost ++ big_endian 8 b.sender ++
+    big_endian 2 b.port ++ big_endian 2 b.age ++ big_endian 2 b.max_age ++
+    big_endian 2 b.hello ++ big_endian 2 b.delay
+
+abbrev pub read16 : List ℕ → ℕ → ℕ
+read16 xs i = of_big_endian [ get_or xs i 0, get_or xs (i + 1) 0 ]
+
+abbrev pub read32 : List ℕ → ℕ → ℕ
+read32 xs i = of_big_endian [
+    get_or xs i 0, get_or xs (i + 1) 0, get_or xs (i + 2) 0, get_or xs (i + 3) 0 ]
+
+abbrev pub read64 : List ℕ → ℕ → ℕ
+read64 xs i = of_big_endian [
+    get_or xs i 0, get_or xs (i + 1) 0, get_or xs (i + 2) 0, get_or xs (i + 3) 0,
+    get_or xs (i + 4) 0, get_or xs (i + 5) 0, get_or xs (i + 6) 0, get_or xs (i + 7) 0 ]
+
+abbrev pub fields : List ℕ → Bpdu
+fields xs = record {
+    root = read64 xs 5;
+    cost = read32 xs 13;
+    sender = read64 xs 17;
+    port = read16 xs 25;
+    flags = bit_and (get_or xs 4 0) 129;
+    age = read16 xs 27;
+    max_age = read16 xs 29;
+    hello = read16 xs 31;
+    delay = read16 xs 33;
+}
+
+abbrev pub accept : Bpdu → Option Bpdu
+accept b = cond (eqb (b.port % 256) 0) None (cond (ltb b.age b.max_age) (Some b) None)
+
+abbrev pub decode : List ℕ → Option Bpdu
+decode xs = cond (ltb (length xs) 35) None
+    (cond (eqb (get_or xs 0 0) 0 && eqb (get_or xs 1 0) 0 && eqb (get_or xs 3 0) 0)
+        (accept (fields xs)) None)

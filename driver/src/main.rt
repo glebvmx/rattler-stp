@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bounded, big-endian messages for the Go simulator. No per-bridge storage.
+use std::io;
+use stp::{Actions, Event, Fault, Port, Role, State, step};
+use bpdu::{decode, encode};
+
+fn take<'a>(input: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    if n > input.len() { return None; }
+    let (field, rest) = input.split_at(n);
+    *input = rest;
+    Some(field)
+}
+
+fn byte(input: &mut &[u8]) -> Option<u8> {
+    let &[a] = take(input, 1)? else { return None; };
+    Some(a)
+}
+
+fn short(input: &mut &[u8]) -> Option<u16> {
+    let &[a,b] = take(input, 2)? else { return None; };
+    Some(u16::from_be_bytes([a,b]))
+}
+
+fn wide(input: &mut &[u8]) -> Option<u64> {
+    let &[a,b,c,d,e,f,g,h] = take(input, 8)? else { return None; };
+    Some(u64::from_be_bytes([a,b,c,d,e,f,g,h]))
+}
+
+fn state(input: &mut &[u8]) -> Option<State> {
+    let bridge = wide(input)?;
+    let count = byte(input)?;
+    let mut ports = Vec::new();
+    for _i in 0..count {
+        let id = short(input)?;
+        let cost = short(input)?;
+        let present = byte(input)?;
+        let wire = take(input, 35)?;
+        let best = match present {
+            0 => {
+                for &x in wire {
+                    if x != 0 { return None; }
+                }
+                None
+            }
+            1 => Some(decode(wire)?),
+            _ => return None,
+        };
+        ports.push(Port { id, cost, best });
+    }
+    Some(State { bridge, ports })
+}
+
+fn response(s: State, a: Actions) -> Option<Vec<u8>> {
+    let mut out = vec![0u8];
+    out.extend_from_slice(&s.bridge.to_be_bytes());
+    if s.ports.len() > 255 { return None; }
+    out.push(s.ports.len() as u8);
+    for p in &s.ports {
+        out.extend_from_slice(&p.id.to_be_bytes());
+        out.extend_from_slice(&p.cost.to_be_bytes());
+        match p.best {
+            None => out.extend_from_slice(&[0; 36]),
+            Some(b) => {
+                out.push(1);
+                out.extend_from_slice(&encode(b));
+            }
+        }
+    }
+    out.extend_from_slice(&a.root.to_be_bytes());
+    out.extend_from_slice(&a.cost.to_be_bytes());
+    out.extend_from_slice(&a.root_port.to_be_bytes());
+    for &role in &a.roles {
+        out.push(match role {
+            Role::Root => 1,
+            Role::Designated => 2,
+            Role::Blocked => 0,
+        });
+    }
+    if a.send.len() > 255 { return None; }
+    out.push(a.send.len() as u8);
+    for tx in &a.send {
+        out.extend_from_slice(&tx.port.to_be_bytes());
+        out.extend_from_slice(&tx.payload);
+    }
+    Some(out)
+}
+
+fn request(mut input: &[u8]) -> Option<Vec<u8>> {
+    let s = state(&mut input)?;
+    let kind = byte(&mut input)?;
+    let now = wide(&mut input)?;
+    let ingress = short(&mut input)?;
+    let size = short(&mut input)?;
+    if input.len() != size as usize { return None; }
+    let event = match kind {
+        0 => {
+            if ingress != 0 || size != 0 { return None; }
+            Event::Start(now)
+        }
+        1 => Event::Receive(now, ingress, input),
+        2 => {
+            let mut out = vec![0u8];
+            out.extend_from_slice(&encode(decode(input)?));
+            return Some(out);
+        }
+        _ => return None,
+    };
+    let (next, result) = step(s, event);
+    match result {
+        Ok(a) => response(next, a),
+        Err(Fault::Invalid) => None,
+        Err(Fault::Overflow) => Some(vec![2u8]),
+    }
+}
+
+// Return 1 for clean EOF before any bytes. A truncated message is an error.
+#[unconfined]
+fn read_full(mut bytes: &mut [u8]) -> u8 {
+    let mut eof = 1;
+    while bytes.len() > 0 {
+        let Ok(n) = io::read(0, bytes) else { return 2; };
+        if n == 0 { return eof; }
+        if n > bytes.len() { return 2; }
+        eof = 2;
+        bytes = bytes.split_at_mut(n).1;
+    }
+    0
+}
+
+#[unconfined]
+fn write_full(mut bytes: &[u8]) -> bool {
+    while bytes.len() > 0 {
+        let Ok(n) = io::write(1, bytes) else { return false; };
+        if n == 0 || n > bytes.len() { return false; }
+        bytes = &bytes[n..];
+    }
+    true
+}
+
+#[unconfined]
+fn main() -> u8 {
+    loop {
+        let mut header = [0u8; 4];
+        match read_full(&mut header) {
+            0 => {}
+            1 => return 0,
+            _ => return 2,
+        }
+        let n = u32::from_be_bytes(header);
+        if n > 65535 { return 2; }
+        let mut body = vec![0u8; n as usize];
+        if read_full(&mut body) != 0 { return 2; }
+        let out = match request(&body) {
+            Some(result) => result,
+            None => vec![1u8],
+        };
+        if out.len() > 65535 { return 2; }
+        if !write_full(&(out.len() as u32).to_be_bytes()) || !write_full(&out) {
+            return 2;
+        }
+    }
+}

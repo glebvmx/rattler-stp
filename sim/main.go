@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+func run(d *driver, name, replay string, budget, count int, seed uint64) error {
+	if name != "" {
+		for _, f := range examples() {
+			if f.name != name {
+				continue
+			}
+			var schedule []int
+			if replay != "" {
+				for _, part := range strings.Split(replay, ",") {
+					ch, err := strconv.Atoi(part)
+					if err != nil || ch < 0 {
+						return fmt.Errorf("invalid channel %q", part)
+					}
+					schedule = append(schedule, ch)
+				}
+			}
+			n, err := simulate(d, f.g, nil, schedule)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%s deliveries=%d replay=ok\n", name, n)
+			return nil
+		}
+		return fmt.Errorf("unknown case %q", name)
+	}
+	if replay != "" {
+		return fmt.Errorf("-replay requires -case")
+	}
+	if count < 0 {
+		return fmt.Errorf("-random must be nonnegative")
+	}
+	for _, f := range examples() {
+		if f.name == "pair" || f.name == "parallel" || f.name == "triangle" {
+			s, err := search(d, f, budget)
+			if err != nil {
+				return fmt.Errorf("%s: %w", f.name, err)
+			}
+			fmt.Printf("%s states=%d transitions=%d terminals=%d max_depth=%d replay=ok\n",
+				f.name, s.states, s.transitions, s.terminals, s.maxDepth)
+		} else {
+			n, err := simulate(d, f.g, nil, nil)
+			if err != nil {
+				return fmt.Errorf("%s: %w", f.name, err)
+			}
+			fmt.Printf("%s deliveries=%d replay=ok\n", f.name, n)
+		}
+	}
+	n, err := randomCases(d, count, seed)
+	if err != nil {
+		return err
+	}
+	if count != 0 {
+		fmt.Printf("random cases=%d first_seed=%d deliveries=%d replay=ok\n", count, seed, n)
+	}
+	return nil
+}
+
+func main() {
+	name := flag.String("case", "", "select one deterministic fixture (pair, parallel, triangle, ring, diamond, redundant, isolated)")
+	replay := flag.String("replay", "", "comma-separated channel IDs to deliver first in the selected case")
+	budget := flag.Int("budget", 100000, "maximum number of BFS states per topology")
+	count := flag.Int("random", 1000, "number of seeded random graphs")
+	seed := flag.Uint64("seed", 1, "first random graph seed")
+	flag.Parse()
+	d, err := openDriver()
+	if err == nil {
+		err = run(d, *name, *replay, *budget, *count, *seed)
+		if closeErr := d.close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

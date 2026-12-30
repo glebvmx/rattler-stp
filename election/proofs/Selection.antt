@@ -1,0 +1,100 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Rattle.election.specs use Vector, Le, better, choose, elect, Lower, WinnerAt, DistinctPorts
+from Rattle.election.crate.proofs.Order use reflexive, antisymmetric, transitive, strict-le
+from Prim.Native.Nat use ℕ, zero, suc
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, Mem, Perm, [], ◌∷◌, eq-or-mem_of_mem-cons, mem-cons_of_mem,
+  mem-cons_self, not-mem-nil
+use std.List.Perm
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+use std.Logic.Or
+from std.Option use none, some, some-injective, none-ne-some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Membership is constructive here: the proof produces an actual input index.
+at-member : (xs : List Vector) (i : ℕ) (w : Vector) → get_elem? xs i ≡ some w → Mem w xs
+at-member [] i w hit = absurd (none-ne-some w hit)
+at-member (x ∷ xs) zero w hit =
+  subst (λ v. Mem v (x ∷ xs)) (some-injective x w hit) mem-cons_self
+at-member (x ∷ xs) (suc i) w hit = mem-cons_of_mem x (at-member xs i w hit)
+
+lower-cons : (x : Vector) (xs : List Vector) (w : Vector) →
+    Le w x → Lower xs w → Lower (x ∷ xs) w
+lower-cons x xs w head rest v member =
+  Or.elim hlevel (eq-or-mem_of_mem-cons member)
+    (λ eq. subst (Le w) (sym eq) head) (rest v)
+
+pair : (x y : Vector) →
+    (Le (choose x y) x) × (Le (choose x y) y) × ((choose x y ≡ x) ⊎ (choose x y ≡ y))
+pair x y = compare (better x y) refl
+  where
+    compare : (test : Bool) → better x y ≡ test →
+        (Le (cond test x y) x) × (Le (cond test x y) y)
+        × ((cond test x y ≡ x) ⊎ (cond test x y ≡ y))
+    compare true lt = (reflexive x, strict-le x y lt, inl refl)
+    compare false ge = (ge, reflexive y, inr refl)
+
+-- Replacing two candidates with their best preserves both a winning index
+-- and a lower bound. An index in the untouched tail simply moves by one.
+expand-index : (x y : Vector) (xs : List Vector) (w : Vector) (i : ℕ) →
+    get_elem? (choose x y ∷ xs) i ≡ some w →
+    (j : ℕ) × (get_elem? (x ∷ y ∷ xs) j ≡ some w)
+expand-index x y xs w zero hit = elim (pair x y).2 [
+    inl left ↦ (zero, ap some (sym left) ∙ hit)
+  | inr right ↦ (suc zero, ap some (sym right) ∙ hit) ]
+expand-index x y xs w (suc i) hit = (suc (suc i), hit)
+
+expand-lower : (x y : Vector) (xs : List Vector) (w : Vector) →
+    Lower (choose x y ∷ xs) w → Lower (x ∷ y ∷ xs) w
+expand-lower x y xs w lower =
+  let c = choose x y in
+  let best = lower c mem-cons_self in
+  let h = pair x y in
+  lower-cons x (y ∷ xs) w (transitive w c x best h.0)
+    (lower-cons y xs w (transitive w c y best h.1)
+      λ v member. lower v (mem-cons_of_mem c member))
+
+pub minimum : (x : Vector) (xs : List Vector) →
+    (w : Vector) × (i : ℕ) × (elect (x ∷ xs) ≡ some w) × WinnerAt (x ∷ xs) i w
+minimum x [] = (x, zero, refl, (refl, lower-cons x [] x (reflexive x)
+  λ v member. absurd (not-mem-nil member)))
+minimum x (y ∷ xs) =
+  let (w, i, result, won) = minimum (choose x y) xs in
+  let (j, occurrence) = expand-index x y xs w i won.0 in
+  (w, j, result, (occurrence, expand-lower x y xs w won.1))
+
+-- A candidate at any other winning position has the very same vector.
+pub unique-value : (xs : List Vector) (i j : ℕ) (u v : Vector) →
+    WinnerAt xs i u → WinnerAt xs j v → u ≡ v
+unique-value xs i j u v left right =
+  antisymmetric u v (left.1 v (at-member xs j v right.0))
+    (right.1 u (at-member xs i u left.0))
+
+-- The existence part comes from the scan, before applying distinctness.
+-- The uniqueness part ranges over *all* minima, not just outputs of elect.
+pub unique-root-port : (x : Vector) (xs : List Vector) → DistinctPorts (x ∷ xs) →
+    (w : Vector) × (i : ℕ) × (elect (x ∷ xs) ≡ some w) × WinnerAt (x ∷ xs) i w
+    × ((j : ℕ) (v : Vector) → WinnerAt (x ∷ xs) j v → i ≡ j)
+unique-root-port x xs distinct =
+  let (w, i, result, won) = minimum x xs in
+  (w, i, result, won, λ j v other.
+    distinct i j w v won.0 other.0
+      (ap (λ (z : Vector). z.local) (unique-value (x ∷ xs) i j w v won other)))
+
+-- Reordering includes reversing the traversal, ties and repeated vectors.
+pub permutation : (xs ys : List Vector) → Perm xs ys → elect xs ≡ elect ys
+permutation [] ys p = ap elect (Perm.nil-eq p)
+permutation (x ∷ xs) [] p = ap elect (Perm.eq-nil p)
+permutation (x ∷ xs) (y ∷ ys) p =
+  let (u, i, left, first) = minimum x xs in
+  let (v, j, right, second) = minimum y ys in
+  let uv = first.1 v (Perm.subset (Perm.symm p) v (at-member (y ∷ ys) j v second.0)) in
+  let vu = second.1 u (Perm.subset p u (at-member (x ∷ xs) i u first.0)) in
+  left ∙ ap some (antisymmetric u v uv vu) ∙ sym right
+
+pub empty-iff : (xs : List Vector) → (elect xs ≡ none) ↔ (xs ≡ [])
+empty-iff [] = (λ _. refl, λ _. refl)
+empty-iff (x ∷ xs) =
+  let (w, i, chosen, won) = minimum x xs in
+  (λ missing. absurd (none-ne-some w (sym missing ∙ chosen)), ap elect)
