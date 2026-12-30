@@ -1,4 +1,4 @@
-# Static and timed STP elections
+# STP elections, timers and port states
 
 ## Protocol profile
 
@@ -12,8 +12,9 @@ point-to-point links. Bridge IDs are globally unique. Port numbers are unique
 on one bridge. Each directed channel is reliable and FIFO. All bridges start
 before delivery. The model admits parallel links and asymmetric receive costs.
 The static mode omits ageing. Timed mode adds ageing and two scenarios
-with an explicit gap in one direction of delivery. Neither mode restarts a
-bridge during delivery or changes the physical graph.
+with an explicit gap in one direction of delivery. FSM mode adds port
+controls to this schedule. No mode restarts a bridge during delivery or
+changes the physical graph.
 
 | Field | Representation |
 |---|---|
@@ -99,8 +100,55 @@ or a change of root, cost or root port also requests an advertisement.
 Hold coalesces requests into a single pending flag. Transmission uses the
 latest root, cost and timer values. The root sends age zero. A relay includes
 elapsed time and one transit tick, suppressing any frame reaching Max Age.
-Forward Delay is carried in the BPDU. Listening and learning are future work.
+The timed API propagates Forward Delay in the BPDU. The FSM API also uses it
+to control user traffic.
 The model does not process topology change flags or implement TCN.
+
+## Port state machine
+
+Use `//timed:timed` and `//gate:gate`. A `timed::Machine` holds an initialized
+timed bridge and one `timed::initial_gate(enabled)` per port in configuration
+order. Pass it to `timed::machine_step` with an explicit `timed::Input`.
+Return the complete resulting snapshot on the next call. Persist it as
+trusted state. Shape and timer checks cannot establish the history of a
+caller-supplied snapshot.
+
+The bridge first applies ageing, elections and timer profile changes.
+It then runs [the port transition](gate/src/lib.rt) for each new role.
+The resulting `Output` includes the usual elections and BPDUs plus one
+`Control` per port. The two bits specify desired levels for user traffic.
+The simulator models permissions only. It has no forwarding database.
+
+| Phase | Learn addresses | Forward frames | Next transition while eligible |
+|---|---|---|---|
+| Disabled (0) | No | No | Requires Enable |
+| Blocking (1) | No | No | Enter Listening on selection |
+| Listening (2) | No | No | Enter Learning after Forward Delay |
+| Learning (3) | Yes | No | Enter Forwarding after Forward Delay |
+| Forwarding (4) | Yes | Yes | Stay in Forwarding |
+
+An enabled Root or Designated port is eligible. Moving between these roles
+preserves progress. Loss of eligibility immediately clears both permissions
+and the running timer. Only Listening and Learning carry a start tick and a
+deadline. A change to the active Forward Delay preserves elapsed time within
+the current phase. An overdue Listening interval starts Learning at the
+current tick, even if more than two shorter intervals have elapsed.
+
+Use `machine_deadline` to schedule the earliest bridge or port timer.
+Call `Advance` at that tick before receiving a frame or issuing an
+administrative event. When information expires at a phase deadline, use the
+newly elected role and profile to decide whether the phase can finish.
+All transitions commit together. Errors, including deadline overflow, retain
+the old machine and produce no actions.
+
+`Disable(now, id)` removes the port's advertisement before election, clears
+Hold and any pending send, and reports role Blocked with phase Disabled.
+The bridge ignores that port for transmission and rejects ingress on it.
+`Enable(now, id)` starts fresh with a designated advertisement request.
+The Hold spacing applies within one continuously enabled interval. A
+disable/enable pair can cause a fresh transmission within 256 ticks.
+Both operations require a started bridge and a change to the current
+administrative state. BPDUs remain available during Listening and Learning.
 
 ## Selection
 
@@ -120,9 +168,8 @@ Designated. The remainder are Blocked. A receiving cost is added only when
 forming a path candidate. An unrepresentable sum yields Overflow even for
 information that would lose the election.
 
-After quiescence the simulator treats a link as active if neither endpoint is
-Blocked. These roles describe the computed tree. They do not implement the
-listening, learning or forwarding state transitions of a real bridge.
+Static and timed checks infer active links from the roles. At the FSM
+horizon both endpoints must actually permit forwarding to activate a link.
 
 ## Configuration BPDU
 
@@ -153,8 +200,9 @@ The Go caller keeps a single [driver](driver/src/main.rt) process open. It
 provides the entire state on every request. This permits branching the same
 snapshot in a state search and avoids a foreign-code assumption in Rattler.
 
-Each binary frame has a big-endian u32 prefix. The high bit selects timed
-requests and is always clear on responses. Payload lengths are bounded by
+Each binary frame has a big-endian u32 prefix. The top two request bits
+select static (00), timed (10) or FSM (11). The combination 01 is invalid.
+Responses carry a plain length. Payload lengths are bounded by
 65535. Static frames retain the v0.1.0 representation.
 A request consists of a bridge ID, u8 port count and one record per port
 (ID, receive cost, u8 presence, 35 bytes zeroed when absent). The event follows
@@ -175,6 +223,13 @@ the expiry and Hold deadlines (u64) and a pending flag (u8). A successful
 response inserts the next deadline (u64, zero if idle) between this state
 and the actions. Timed mode adds kind 3 for Advance with empty payload
 and ingress zero. Kind 2 is reserved for the static diagnostic.
+
+FSM requests extend the timed state with one phase (u8), start tick and
+deadline (both u64) per port. The last two fields are zero outside Listening
+and Learning. Events add Disable (4) and Enable (5), each with a port ID and
+empty payload. A successful response contains the same extended state, then
+one pair of boolean bytes (learn, forward) per port, the combined deadline
+and the usual actions. Controls are observations and never feed back as inputs.
 
 The [Go scheduler](sim/schedule.go) delivers each queued frame one tick
 after transmission. It resolves simultaneous timer events by bridge index,

@@ -11,16 +11,19 @@ forces the final tie-break.
 What happens when the preferred link stops delivering BPDUs? The timed
 `backup` case keeps the other link alive. At tick 6145 the old information
 expires, the receiving bridge switches ports and keeps the same root.
-It switches back when the preferred path returns.
+It switches back when the preferred path returns. In `fsm` mode the newly
+elected backup starts Listening at tick 6145. The preferred path returns
+before the backup can forward any user traffic.
 
 This research library models classic IEEE 802.1D-1998 in
 [Rattler](https://github.com/glebvmx/rattler). Both the [static](src/lib.rt)
 and [timed](timed/src/lib.rt) APIs take explicit events. A Go simulator
 drives the verified executable and compares settled networks with an
 independent shortest-path calculation. [AnTT coverage](PROOFS.md) includes
-order, election, checked arithmetic, BPDU encoding and timer properties.
+order, election, checked arithmetic, BPDU encoding, timers and local
+[port state transitions](gate/src/lib.rt).
 
-**Research use only.** Port state transitions, topology change notifications,
+**Research use only.** Topology change notifications,
 transient loop freedom and general convergence remain open. The project
 does not control a switch.
 
@@ -55,6 +58,22 @@ at tick 1. `256@t0` advances bridge 0 to a timer deadline. Pass the printed
 trace or a prefix to `-replay` with the same case. With no case selected,
 the timed search covers three fixtures through tick 1152. Simulations run
 through tick 7808. Periodic Hello messages keep the network active.
+
+## Observe port states
+
+```sh
+go run ./sim -mode fsm -case triangle
+go run ./sim -mode fsm -case backup
+go run ./sim -mode fsm -random 1000 -seed 1
+```
+
+The named runs print each port's final phase, learning and forwarding
+permissions and a replay trace. With the default 15-second Forward Delay,
+an eligible port that starts at tick 0 begins learning at tick 3840 and
+forwarding at tick 7680. Losing eligibility blocks traffic immediately.
+The small-graph search covers tick 7808. Longer runs stop at tick 16000
+and check the tree using the actual forwarding permissions.
+See [Port state machine](DESIGN.md#port-state-machine) for the event API.
 
 ## Build and check
 

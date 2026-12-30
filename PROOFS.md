@@ -9,9 +9,9 @@ conformance or general convergence.
 ## Reference measurements
 
 The stand uses control A. It checks the contracts, theorem and typing files
-of five libraries and the theorem and verdict of the program against
-[17 digests](ci/proofs.sha256). The first nine library digests match the
-[static release](https://github.com/glebvmx/rattler-stp/blob/v0.1.0/ci/proofs.sha256).
+of six libraries and the theorem and verdict of the program against
+[20 digests](ci/proofs.sha256). The first twelve library digests match the
+[timed release](https://github.com/glebvmx/rattler-stp/blob/v0.2.0/ci/proofs.sha256).
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -39,6 +39,17 @@ exercise 48 events for `root-timeout` and 63 for `backup`. These counts
 exclude the initial Start calls and the second run used for replay. The
 1,000 timed networks for seeds 1–1000 produced 796,897 events before replay.
 
+| FSM fixture through tick 7808 | Reachable states | Transitions | Horizon states | Maximum BFS depth |
+|---|---:|---:|---:|---:|
+| Pair | 53 | 53 | 1 | 51 |
+| Crossed parallel | 97 | 129 | 1 | 69 |
+| Triangle | 196 | 360 | 1 | 109 |
+
+The three FSM horizon states passed replay and tree checks using actual
+forwarding controls. Longer simulations continue through tick 16000.
+The 1,000 FSM networks for seeds 1–1000 exercised 1,433,919 events before
+replay. The two silence cases took 98 and 129 events respectively.
+
 ## AnTT contracts and lemmas
 
 | Claim | Domain and source |
@@ -54,6 +65,22 @@ exclude the initial Start calls and the second run used for replay. The
 | Refresh and rescheduling | [Schedule](timed/proofs/Schedule.antt) covers repeated priority, record replacement and earliest deadline. [Time](timers/proofs/Time.antt) covers preserving age under a change to Max Age |
 | Re-election | [Timed selection](timed/proofs/Selection.antt) proves that removing any expired record preserves the result, including cost errors, and reduces the winner to election over eligible vectors |
 | State returned by step | [Timed transition](timed/src/lib.rt) guarantees monotone time and preservation of the input state on failure |
+| Phase safety | [Gate](gate/proofs/Safety.antt) proves immediate blocking and disable, both waiting intervals, retiming and checked deadline arithmetic |
+| Per-port permissions | [drive](timed/src/lib.rt) ties learning and forwarding to the returned phase. Forwarding implies learning, which requires an enabled Root or Designated port. Entering Forwarding requires a completed Learning interval |
+| FSM clock and errors | [Combined scan](timed/proofs/Schedule.antt) adds gate deadlines to the earliest bridge timer. The machine step preserves the input on error and never moves time backwards |
+
+The gate proof includes an inductive bound. Start in Disabled or Blocking at
+tick *s*. Let *d* be a common lower bound on every active Forward Delay.
+The base case and preservation lemma apply to any number of successful
+monotone local transitions. Forwarding requires a tick of at least *s + 2d*.
+This bound permits profile changes. A shorter delay can finish the current
+phase immediately, with a fresh interval required for the next phase.
+
+The proof assumes the caller starts with the prescribed initial gates and
+uses the returned state. A fabricated Forwarding snapshot carries no history
+of its waits. The per-port contract takes the role and enable bit as inputs.
+The mapping of the whole election vector to all controls, serialization,
+and forwarding safety across bridges are outside that contract.
 
 The [timer contracts](timers/src/lib.rt) use mathematical naturals with
 explicit representability checks. The earliest-deadline lemma holds at every
@@ -104,7 +131,10 @@ the [scheduler](sim/schedule.go) with one tick per hop, timers first in
 bridge index order, then all choices of simultaneous FIFO heads. It stops
 when nothing else is due through tick 1152. Future Hello events remain
 scheduled. No arbitrary link delays or permutations of timer order are
-included. The two silence windows are separate tests.
+included. In FSM mode the state key also records phases, phase start and
+deadline ticks, and both control bits. Search continues through tick 7808
+to include the second Forward Delay. The two silence windows and local
+administrative changes are separate tests.
 
 The default limit is 100,000 states per fixture. Exceeding it is an incomplete
 check and returns an error. This search does not quantify over other graphs,
@@ -138,8 +168,16 @@ of four old limits, four new limits and two initial ages checks 32 changes
 against the backup's original arrival tick. Each resulting state is fed
 back into the driver at the same tick to check that it remains usable.
 
-Six negative controls deliberately make false claims about cost, tie-breaking,
-byte order, deadline overflow, the Max Age boundary and a stale winner.
+The [Go FSM checker](sim/fsm.go) independently calculates the expected
+phase and controls from each observed election. At the final horizon the
+oracle checks each endpoint's forwarding bit against its role and checks the
+resulting graph. [Boundary tests](sim/fsm_test.go) exercise simultaneous
+expiry, disabling the root port, restoring a preferred path, shorter and
+longer delays, bad snapshots and near-limit clocks.
+
+Seven negative controls deliberately make false claims about cost, tie-breaking,
+byte order, deadline overflow, the Max Age boundary, a stale winner and
+forwarding one tick before the end of Learning.
 Each must fail at its own postcondition.
 
 ## Verification
