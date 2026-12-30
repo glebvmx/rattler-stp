@@ -378,6 +378,9 @@ The simulator rejects unknown or repeated keys, impossible targets and
 packet faults without an arrival at the specified instant. A pending swap
 reserves its channel until the next arrival. An interrupted or incomplete
 swap invalidates the run.
+After a failed checkpoint the scheduler remembers the first diagnostic
+and continues through the horizon. An invalid later intervention takes
+precedence, including when trying a shorter trace during reduction.
 
 ### Observations and replay
 

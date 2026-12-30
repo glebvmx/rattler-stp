@@ -104,16 +104,29 @@ func TestFaultDriver(t *testing.T) {
 		}
 	})
 	t.Run("invalid", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("TMPDIR", dir)
 		for _, ops := range [][]fault{
 			{{2, "drop", 0, 0}},    // no arrival at this tick
 			{{1, "reorder", 1, 0}}, // the leaf sends no later frame
 			{{1, "reorder", 0, 0}, {2, "restart", 0, 0}},
 			{{1, "reorder", 0, 0}, {2, "partition", 0, 10}},
 		} {
-			p := faultPlan{Version: 1, Case: "pair", Until: 20000, Faults: ops}
-			if _, err := replayFaults(d, p); !errors.Is(err, badPlan) {
-				t.Fatalf("%v: %v", ops, err)
+			// At tick 1 forwarding is premature. That failed assertion
+			// must not mask an impossible later fault or an unfinished swap.
+			for _, checks := range [][]uint64{nil, {1}} {
+				p := faultPlan{Version: 1, Case: "pair", Until: 20000, Faults: ops, Checks: checks}
+				path := filepath.Join(t.TempDir(), "invalid.json")
+				if err := writeFaultPlan(path, p); err != nil {
+					t.Fatal(err)
+				}
+				if err := runFaults(d, "", path, "", 0, 0); !errors.Is(err, badPlan) {
+					t.Errorf("checks %v faults %v: %v", checks, ops, err)
+				}
 			}
+		}
+		if paths, err := filepath.Glob(filepath.Join(dir, "rattler-stp-failure-*")); err != nil || len(paths) != 0 {
+			t.Fatal("saved invalid witness", paths, err)
 		}
 	})
 	t.Run("reduce", func(t *testing.T) {
@@ -121,7 +134,7 @@ func TestFaultDriver(t *testing.T) {
 		// cold start. The earlier duplicate and drop are irrelevant.
 		dir := t.TempDir()
 		t.Setenv("TMPDIR", dir)
-		p := faultPlan{Version: 1, Case: "pair", Until: 30001, Faults: []fault{
+		p := faultPlan{Version: 1, Case: "pair", Until: 60000, Checks: []uint64{30001}, Faults: []fault{
 			{1, "duplicate", 0, 0}, {1025, "drop", 0, 0}, {30000, "restart", 1, 0},
 		}}
 		in := filepath.Join(dir, "input.json")

@@ -225,6 +225,9 @@ func executeFaults(d *driver, p faultPlan, f fixture, ops []fault) (faultResult,
 			return result(err)
 		}
 	}
+	// A failed observation does not change the simulation. Keep executing
+	// so a later impossible intervention invalidates the entire candidate.
+	var firstFailure error
 	for _, limit := range append(slices.Clip(p.Checks), p.Until) {
 		for {
 			at := limit
@@ -255,11 +258,11 @@ func executeFaults(d *driver, p faultPlan, f fixture, ops []fault) (faultResult,
 				}
 			}
 		}
-		if err := s.checkpoint(); err != nil {
-			return result(fmt.Errorf("checkpoint %d: %w", limit, err))
+		if err := s.checkpoint(); err != nil && firstFailure == nil {
+			firstFailure = fmt.Errorf("checkpoint %d: %w", limit, err)
 		}
 	}
-	return result(nil)
+	return result(firstFailure)
 }
 
 func replayFaults(d *driver, p faultPlan) (faultResult, error) {
