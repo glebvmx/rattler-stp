@@ -19,14 +19,7 @@ flock -n 9 || { echo 'verification is busy' >&2; exit 1; }
 out="$work/evidence/$EXPECTED_SHA"
 mkdir -p "$out"
 test ! -e "$out/receipt"
-check_inputs() {
-    test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-    test -z "$(git status --porcelain --untracked-files=all)"
-    test "$(git -C "$tools" rev-parse HEAD)" = 3237c1496bb7566637d2bacf51c67d8c984d4e56
-    test -z "$(git -C "$tools" status --porcelain --untracked-files=all)"
-    (cd "$tools" && sha256sum --strict -c "$root/ci/toolchain.sha256")
-    echo "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  $(command -v bazel)" | sha256sum --strict -c -
-}
+source "$root/ci/inputs.sh"
 check_inputs
 go version
 bash ci/portable.sh

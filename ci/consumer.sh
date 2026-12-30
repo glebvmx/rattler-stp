@@ -8,14 +8,13 @@ digest=${2:?expected SHA-256}
 [[ $digest =~ ^[0-9a-f]{64}$ ]]
 test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
 test "$(gzip -dc "$archive" | git get-tar-commit-id)" = "${EXPECTED_SHA:?}"
-test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
 tools=$(realpath -e "${RATTLE_ROOT:?}/..")
 work=$(realpath -e "${BAZEL_ROOT:?}")
 root=$(pwd -P)
-(cd "$tools" && sha256sum --strict -c "$root/ci/toolchain.sha256")
-echo "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c  $(command -v bazel)" | sha256sum --strict -c -
+source "$root/ci/inputs.sh"
 exec 9>"$work/verify.lock"
 flock -n 9
+check_inputs
 client="$work/consumer-$digest"
 mkdir -p "$client"/{src,proofs}
 cd "$client"
@@ -56,4 +55,5 @@ test -s bazel-bin/client.theorem
 cmp bazel-bin/client bazel-bin/client.verdict
 test ! -s bazel-bin/client.verdict.axioms
 bazel-bin/client
+check_inputs
 printf 'Verified consumer %s %s\n' "$EXPECTED_SHA" "$digest"
