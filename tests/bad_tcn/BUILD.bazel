@@ -3,5 +3,5 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "bad_tcn",
     tags = ["manual"],
-    deps = ["//change:change"],
+    deps = ["//change:change", "@rattle//library/std"],
 )

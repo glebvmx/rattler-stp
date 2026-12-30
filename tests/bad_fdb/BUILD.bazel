@@ -3,5 +3,5 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "bad_fdb",
     tags = ["manual"],
-    deps = ["//fdb:fdb"],
+    deps = ["//fdb:fdb", "@rattle//library/std"],
 )
