@@ -68,15 +68,23 @@ func run(d *driver, name, replay string, budget, count int, seed uint64) error {
 }
 
 func main() {
-	name := flag.String("case", "", "select one deterministic fixture (pair, parallel, triangle, ring, diamond, redundant, isolated)")
-	replay := flag.String("replay", "", "comma-separated channel IDs to deliver first in the selected case")
+	mode := flag.String("mode", "static", "static or timed")
+	name := flag.String("case", "", "select one deterministic fixture (pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup)")
+	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN and tick@tN for timed cases")
 	budget := flag.Int("budget", 100000, "maximum number of BFS states per topology")
 	count := flag.Int("random", 1000, "number of seeded random graphs")
 	seed := flag.Uint64("seed", 1, "first random graph seed")
 	flag.Parse()
 	d, err := openDriver()
 	if err == nil {
-		err = run(d, *name, *replay, *budget, *count, *seed)
+		switch *mode {
+		case "static":
+			err = run(d, *name, *replay, *budget, *count, *seed)
+		case "timed":
+			err = runTimed(d, *name, *replay, *budget, *count, *seed)
+		default:
+			err = fmt.Errorf("unknown mode %q", *mode)
+		}
 		if closeErr := d.close(); err == nil {
 			err = closeErr
 		}

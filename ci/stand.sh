@@ -28,11 +28,11 @@ build() {
         build --override_module="rattle=$tools/rattle" --repository_cache="$work/repository-cache" \
         --repository_disable_download --jobs=1 --color=no --curses=no --show_progress_rate_limit=30 "$@" 9>&-
 }
-build //codec:bpdu //election:election //:stp //driver:driver
+build //codec:bpdu //election:election //:stp //timers:timers //timed:timed //driver:driver
 cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
 (
     cd bazel-bin
-    for crate in codec/bpdu election/election stp; do
+    for crate in codec/bpdu election/election stp timers/timers timed/timed; do
         for ext in contracts theorem typing; do
             test -s "$crate.$ext"
             sha256sum "$crate.$ext"
@@ -46,7 +46,7 @@ cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
     sha256sum driver/driver.theorem driver/driver.verdict
 ) > "$out/proofs.sha256"
 cmp ci/proofs.sha256 "$out/proofs.sha256"
-for name in bad_cost bad_order bad_wire; do
+for name in bad_cost bad_order bad_wire bad_deadline bad_age bad_stale; do
     log="$out/$name.log"
     if build "//tests/$name:$name" >"$log" 2>&1; then
         echo "False postcondition accepted in $name" >&2
@@ -63,6 +63,13 @@ for t in codec configuration local_tie overflow budget networks; do
     grep -q -- "--- PASS: TestRattler/$t " "$out/tests.log"
 done
 grep -q '^random cases=1000 first_seed=1 .* replay=ok$' "$out/tests.log"
+for t in TimedWire TimedSchedule TimedDriver TimedNetworks; do
+    grep -q -- "--- PASS: Test$t " "$out/tests.log"
+done
+grep -q '^timed random cases=1000 first_seed=1 .* replay=ok$' "$out/tests.log"
+for name in pair parallel triangle; do
+    grep -q "^timed $name horizon=1152 states=.* replay=ok$" "$out/tests.log"
+done
 check_inputs
 (cd bazel-bin && sha256sum --strict -c "$out/proofs.sha256")
 printf '%s proofs=%s\n' "$EXPECTED_SHA" "$(sha256sum < "$out/proofs.sha256" | cut -d' ' -f1)" >"$out/receipt"

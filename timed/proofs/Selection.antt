@@ -1,0 +1,106 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, cond, ℕ, ◌≤◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.election.specs use Vector, elect
+from Rattle.stp.types use Port as StaticPort, Fault
+from Rattle.stp.specs use candidate, scan, finish
+from Rattle.timed.types use Port
+from Rattle.timed.specs use current, project, winner
+from Rattle.timers.specs use live
+
+-- Read each port in input order, independently of the projection's accumulator.
+abbrev records : ℕ → List Port → List StaticPort
+records tick [] = []
+records tick (p ∷ ps) = current tick p ∷ records tick ps
+
+projection : (tick : ℕ) (acc : List StaticPort) (ps : List Port) →
+    project tick acc ps ≡ acc ++ records tick ps
+projection tick acc [] = sym (append-nil acc)
+projection tick acc (p ∷ ps) =
+  projection tick (acc ++ [ current tick p ]) ps ∙
+  append_assoc acc [ current tick p ] (records tick ps)
+
+-- The priority vector and the cost addition are both bypassed for stale
+-- information, even if the stale cost would have overflowed.
+pub stale : (tick bridge : ℕ) (p : Port) → p.expires ≤ tick →
+    candidate bridge (current tick p) ≡ Ok None
+stale tick bridge p expired =
+  let absent : cond (live tick p.expires) p.best None ≡ None = grind_qf in
+  ap (λ b. candidate bridge (record { id = p.id; cost = p.cost; best = b; })) absent
+
+abbrev take-entry : {A : Type 0} → Result (Option Vector) Fault → List Vector →
+    (List Vector → Result A Fault) → Result A Fault
+take-entry entry vs rest = elim entry [
+    Err e ↦ Err e
+  | Ok None ↦ rest vs
+  | Ok (Some v) ↦ rest (vs ++ [ v ])
+]
+
+-- A separate pass collects the eligible vectors without performing election.
+-- Its first cost error is preserved, including when the vector could not win.
+abbrev pub collect : ℕ → ℕ → List Vector → List Port → Result (List Vector) Fault
+collect tick bridge vs [] = Ok vs
+collect tick bridge vs (p ∷ ps) =
+  take-entry (candidate bridge (current tick p)) vs (λ ws. collect tick bridge ws ps)
+
+abbrev conclude : ℕ → Result (List Vector) Fault → Result Vector Fault
+conclude bridge (Err e) = Err e
+conclude bridge (Ok vs) = finish bridge vs
+
+scan-collect : (tick bridge : ℕ) (vs : List Vector) (ps : List Port) →
+    scan bridge vs (records tick ps) ≡ conclude bridge (collect tick bridge vs ps)
+scan-collect tick bridge vs [] = refl
+scan-collect tick bridge vs (p ∷ ps) =
+  step (candidate bridge (current tick p)) (λ ws. scan-collect tick bridge ws ps)
+  where
+    step : (entry : Result (Option Vector) Fault) →
+      ((ws : List Vector) →
+        scan bridge ws (records tick ps) ≡ conclude bridge (collect tick bridge ws ps)) →
+      take-entry entry vs (λ ws. scan bridge ws (records tick ps)) ≡
+      conclude bridge (take-entry entry vs (λ ws. collect tick bridge ws ps))
+    step (Err e) ih = refl
+    step (Ok None) ih = ih vs
+    step (Ok (Some v)) ih = ih (vs ++ [ v ])
+
+pub reduction : (tick bridge : ℕ) (ps : List Port) →
+    winner tick bridge ps ≡ conclude bridge (collect tick bridge [] ps)
+reduction tick bridge ps =
+  ap (scan bridge []) (projection tick [] ps) ∙ scan-collect tick bridge [] ps
+
+-- For a nonempty list, election.minimum supplies an occurrence, a lower
+-- bound and the elect equation below. finish also covers the self-root case.
+pub selected : (tick bridge : ℕ) (ps : List Port) (vs : List Vector) (v : Vector) →
+    collect tick bridge [] ps ≡ Ok vs → elect vs ≡ Some v → winner tick bridge ps ≡ Ok v
+selected tick bridge ps vs v gathered chosen =
+  reduction tick bridge ps ∙ ap (conclude bridge) gathered ∙
+  ap (λ result. elim result [
+      Some w ↦ Ok w
+    | None ↦ Ok (record {
+        root = bridge; cost = 0; sender = bridge; port = 0; local = 0;
+      })
+  ]) chosen
+
+pub failed : (tick bridge : ℕ) (ps : List Port) (e : Fault) →
+    collect tick bridge [] ps ≡ Err e → winner tick bridge ps ≡ Err e
+failed tick bridge ps e failure = reduction tick bridge ps ∙ ap (conclude bridge) failure
+
+-- Deleting an expired port anywhere in the input cannot affect the result.
+-- Earlier costs might themselves overflow, which is preserved as well.
+drop-stale : (tick bridge : ℕ) (vs : List Vector) (front : List Port) (p : Port)
+    (back : List Port) → p.expires ≤ tick →
+    collect tick bridge vs (front ++ p ∷ back) ≡ collect tick bridge vs (front ++ back)
+drop-stale tick bridge vs [] p back expired =
+  ap (λ entry. take-entry entry vs (λ ws. collect tick bridge ws back))
+    (stale tick bridge p expired)
+drop-stale tick bridge vs (q ∷ front) p back expired =
+  ap (take-entry (candidate bridge (current tick q)) vs)
+    (λ i ws. drop-stale tick bridge ws front p back expired i)
+
+pub stale-removal : (tick bridge : ℕ) (front : List Port) (p : Port)
+    (back : List Port) → p.expires ≤ tick →
+    winner tick bridge (front ++ p ∷ back) ≡ winner tick bridge (front ++ back)
+stale-removal tick bridge front p back expired =
+  reduction tick bridge (front ++ p ∷ back) ∙
+  ap (conclude bridge) (drop-stale tick bridge [] front p back expired) ∙
+  sym (reduction tick bridge (front ++ back))

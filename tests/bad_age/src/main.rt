@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Negative control. At Max Age, the recorded information is already stale.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    match timers::expiry(100, 5000, 5120) {
+        Some(t) => if timers::live(220, t) { 1 } else { 0 },
+        None => 0,
+    }
+}

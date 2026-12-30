@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Logical clock and BPDU timers. One tick is 1/256 second.
+#![total]
+
+pub fn deadline(now: u64, delay: u16) -> Option<u64>
+    ensures { result ≡ specs.deadline now delay }
+{
+    let delta = delay as u64;
+    if now > u64::MAX - delta { return None; }
+    Some(now + delta)
+}
+
+/// Start or refresh a port's timer from the age in a newly accepted BPDU.
+pub fn expiry(now: u64, age: u16, max_age: u16) -> Option<u64>
+    ensures { result ≡ specs.expiry now age max_age }
+{
+    if age >= max_age { return None; }
+    deadline(now, max_age - age)
+}
+
+pub fn live(now: u64, expires: u64) -> bool
+    ensures { result ≡ specs.live now expires }
+{
+    now < expires
+}
+
+/// Zero denotes no deadline. At a deadline, process the timer before input.
+pub fn allowed(before: u64, now: u64, due: u64, advance: bool) -> bool
+    ensures { result ≡ specs.allowed before now due advance }
+{
+    before <= now && (due == 0 || now < due || (advance && now == due))
+}
+
+/// Account for all elapsed ticks and add one transit tick. Suppress the
+/// transmission if it would have reached Max Age or the timer is inconsistent.
+pub fn tx_age(now: u64, expires: u64, max_age: u16) -> Option<u16>
+    ensures { result ≡ specs.tx_age now expires max_age }
+{
+    if now >= expires { return None; }
+    let remaining = expires - now;
+    if remaining <= 1 || remaining > max_age as u64 { return None; }
+    Some(max_age - (remaining as u16) + 1)
+}

@@ -1,0 +1,23 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.Option use Option, none, some
+
+abbrev pub deadline : ℕ → ℕ → Option ℕ
+deadline now delay = cond (leb (now + delay) 18446744073709551615) (some (now + delay)) none
+
+abbrev pub expiry : ℕ → ℕ → ℕ → Option ℕ
+expiry now age limit = cond (ltb age limit) (deadline now (limit - age)) none
+
+abbrev pub live : ℕ → ℕ → Bool
+live now expires = ltb now expires
+
+abbrev pub allowed : ℕ → ℕ → ℕ → Bool → Bool
+allowed before now due advance =
+  leb before now && (eqb due 0 || ltb now due || (advance && eqb now due))
+
+abbrev pub tx_age : ℕ → ℕ → ℕ → Option ℕ
+tx_age now expires limit =
+  let remaining = expires - now in
+  cond (ltb 1 remaining && leb remaining limit) (some (limit - remaining + 1)) none

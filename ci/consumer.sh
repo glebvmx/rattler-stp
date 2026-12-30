@@ -15,7 +15,7 @@ exec 9>"$work/verify.lock"
 flock -n 9
 check_inputs
 snapshot=$(mktemp -d "$work/consumer-$digest.XXXXXXXX")
-archive="$snapshot/rattler-stp-0.1.0.tar.gz"
+archive="$snapshot/rattler-stp-0.2.0.tar.gz"
 cp -- "$original" "$archive"
 chmod 400 "$archive"
 test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
@@ -33,24 +33,26 @@ cd "$client"
 cat >MODULE.bazel <<END
 module(name = "bridge_client")
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattler_stp", version = "0.1.0")
+bazel_dep(name = "rattler_stp", version = "0.2.0")
 archive_override(
     module_name = "rattler_stp",
     urls = ["file://$archive"],
     integrity = "sha256-$integrity",
-    strip_prefix = "rattler-stp-0.1.0",
+    strip_prefix = "rattler-stp-0.2.0",
 )
 END
 cat >BUILD.bazel <<'END'
 load("@rattle//bazel:rules.bzl", "rattle_binary")
-rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattle//library/std"])
+rattle_binary(name = "client", deps = ["@rattler_stp//:stp", "@rattler_stp//timed:timed", "@rattler_stp//timers:timers", "@rattle//library/std"])
 END
 cat >src/main.rt <<'END'
 #![total]
 fn main() -> u8
     ensures { result ≡ 0 }
 {
-    match stp::winner(17, &[]) {
+    let Some(tick) = timers::expiry(42, 10, 5120) else { return 3; };
+    if tick != 5152 { return 4; }
+    match timed::winner(tick, 17, &[]) {
         Ok(v) => if v.root == 17 && v.cost == 0 && v.local == 0 { 0 } else { 1 },
         Err(_) => 2,
     }

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+// False claim. A better path whose deadline has been reached still wins.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    let b = bpdu::Bpdu {
+        root: 1, cost: 0, sender: 1, port: 1, flags: 0,
+        age: 0, max_age: 5120, hello: 512, delay: 3840,
+    };
+    let p = timed::Port {
+        id: 1, cost: 1, best: Some(b), expires: 5120, hold: 0, pending: false,
+    };
+    match timed::winner(5120, 2, &[p]) {
+        Ok(v) => if v.root == 1 { 1 } else { 0 },
+        Err(_) => 0,
+    }
+}

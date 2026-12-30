@@ -1,0 +1,283 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Timed Configuration BPDU elections. Only the caller advances logical time.
+#![total]
+
+use bpdu::{Bpdu, decode, encode};
+use election::{Vector, add_cost};
+use stp::{Actions, Fault, Role, Transmission};
+use timers::{allowed, deadline, expiry, live, tx_age};
+
+/// Deadlines are absolute ticks. Zero means the associated timer is idle.
+#[derive(Clone, Copy)]
+pub struct Port {
+    pub id: u16,
+    pub cost: u16,
+    pub best: Option<Bpdu>,
+    pub expires: u64,
+    pub hold: u64,
+    pub pending: bool,
+}
+
+#[derive(Drop)]
+pub struct State {
+    pub bridge: u64,
+    pub ports: Vec<Port>,
+    pub now: u64,
+    pub started: bool,
+    pub hello_at: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event<'a> {
+    Start(u64),
+    Receive(u64, u16, &'a [u8]),
+    Advance(u64),
+}
+
+pub fn port(id: u16, cost: u16) -> Port {
+    Port { id, cost, best: None, expires: 0, hold: 0, pending: false }
+}
+
+pub fn init(bridge: u64, ports: Vec<Port>) -> Result<State, Fault> {
+    let s = State { bridge, ports, now: 0, started: false, hello_at: 0 };
+    if !valid(&s) { return Err(Fault::Invalid); }
+    Ok(s)
+}
+
+fn earlier(a: u64, b: u64) -> u64
+    ensures { result ≡ specs.earlier a b }
+{
+    if a == 0 || (b != 0 && b < a) { b } else { a }
+}
+
+fn due(hello: u64, ports: &[Port]) -> u64
+    ensures { result ≡ specs.due hello ports.now }
+{
+    let mut first = hello;
+    for &p in ports {
+        first = earlier(earlier(first, p.expires), p.hold);
+    }
+    first
+}
+
+pub fn next_deadline(state: &State) -> Option<u64>
+    ensures { result ≡ specs.next state.now.hello_at state.now.ports }
+{
+    let first = due(state.hello_at, &state.ports);
+    if first == 0 { None } else { Some(first) }
+}
+
+fn current(now: u64, p: Port) -> stp::Port
+    ensures { result ≡ specs.current now p }
+{
+    let best = if live(now, p.expires) { p.best } else { None };
+    stp::Port { id: p.id, cost: p.cost, best }
+}
+
+/// Remove expired information before handing this snapshot to the verified scan.
+pub fn winner(now: u64, bridge: u64, ports: &[Port]) -> Result<Vector, Fault>
+    ensures { result ≡ specs.winner now bridge ports.now }
+{
+    let mut active = Vec::new();
+    for &p in ports {
+        active.push(current(now, p));
+    }
+    stp::winner(bridge, &active)
+}
+
+fn profile(b: Bpdu) -> bool {
+    // IEEE 802.1D-1998 table 8-3 and §8.10.2, in 1/256 seconds.
+    let h = b.hello as u32;
+    let m = b.max_age as u32;
+    let d = b.delay as u32;
+    h >= 256 && h <= 2560 && m >= 1536 && m <= 10240 && d >= 1024 && d <= 7680
+        && 2 * (h + 256) <= m && m + 512 <= 2 * d
+}
+
+fn valid(s: &State) -> bool {
+    if !s.started && (s.now != 0 || s.hello_at != 0) { return false; }
+    if s.hello_at != 0 && !live(s.now, s.hello_at) { return false; }
+    let mut previous = 0;
+    let mut used = [false; 256];
+    for &p in &s.ports {
+        let number = (p.id & 255) as usize;
+        if number == 0 || number >= 256 || p.id <= previous || p.cost == 0 { return false; }
+        if used[number] { return false; }
+        used[number] = true;
+        previous = p.id;
+        if p.hold != 0 {
+            if !s.started || p.hold <= s.now || p.hold - s.now > 256 { return false; }
+        } else if p.pending { return false; }
+        if let Some(b) = p.best {
+            if !s.started || !profile(b) || b.age >= b.max_age || b.flags & 126 != 0
+                || b.port & 255 == 0 || p.expires <= s.now { return false; }
+            let duration = (b.max_age as u64) - (b.age as u64);
+            if p.expires < duration || p.expires - s.now > duration { return false; }
+        } else if p.expires != 0 { return false; }
+    }
+    true
+}
+
+fn clock(now: u64, wait: u16) -> Result<u64, Fault> {
+    match deadline(now, wait) {
+        Some(at) => Ok(at),
+        None => Err(Fault::Overflow),
+    }
+}
+
+fn local(bridge: u64, v: Vector, id: u16) -> Bpdu {
+    Bpdu {
+        root: v.root, cost: v.cost, sender: bridge, port: id,
+        flags: 0, age: 0, max_age: 5120, hello: 512, delay: 3840,
+    }
+}
+
+/// §8.6.2.2. An equal advertisement from a remote designated bridge
+/// refreshes its information even if its sending port number changed.
+fn supersedes(bridge: u64, b: Bpdu, old: Bpdu) -> bool
+    ensures { result ≡ specs.supersedes bridge b old }
+{
+    if b.root != old.root { return b.root < old.root; }
+    if b.cost != old.cost { return b.cost < old.cost; }
+    if b.sender != old.sender { return b.sender < old.sender; }
+    b.sender != bridge || b.port <= old.port
+}
+
+fn record(now: u64, p: Port, b: Bpdu) -> Result<Port, Fault>
+    ensures { result ≡ specs.refresh now p b }
+{
+    let Some(expires) = expiry(now, b.age, b.max_age) else { return Err(Fault::Overflow); };
+    Ok(Port { id: p.id, cost: p.cost, best: Some(b), expires, hold: p.hold, pending: p.pending })
+}
+
+fn update(s: &State, old: Vector, now: u64, ingress: u16, received: Option<Bpdu>)
+    -> Result<(Vec<Port>, bool), Fault>
+{
+    let mut ports = Vec::new();
+    let mut found = false;
+    let mut accepted = false;
+    for &original in &s.ports {
+        let mut p = original;
+        if !live(now, p.expires) {
+            p.best = None;
+            p.expires = 0;
+        }
+        if p.id == ingress {
+            found = true;
+            let Some(b) = received else { return Err(Fault::Invalid); };
+            if add_cost(b.cost, p.cost).is_none() { return Err(Fault::Overflow); }
+            let prior = match p.best {
+                Some(bpdu) => bpdu,
+                None => local(s.bridge, old, p.id),
+            };
+            if supersedes(s.bridge, b, prior) {
+                p = record(now, p, b)?;
+                accepted = true;
+            }
+        }
+        ports.push(p);
+    }
+    if received.is_some() && !found { return Err(Fault::Invalid); }
+    Ok((ports, accepted))
+}
+
+// Derive the payload at actual transmission time, including time spent on hold.
+fn announcement(bridge: u64, v: Vector, ports: &[Port], now: u64) -> Option<Bpdu> {
+    let mut b = local(bridge, v, 0);
+    if v.local == 0 { return Some(b); }
+    for &p in ports {
+        if p.id == v.local {
+            let root = p.best?;
+            b.age = tx_age(now, p.expires, root.max_age)?;
+            b.max_age = root.max_age;
+            b.hello = root.hello;
+            b.delay = root.delay;
+            return Some(b);
+        }
+    }
+    None
+}
+
+fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool)
+    -> Result<(State, Actions), Fault>
+    ensures { (x : _) → result ≡ Ok x → x.0.now ≡ now }
+    ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
+{
+    if !allowed(s.now, now, due(s.hello_at, &s.ports), advance) {
+        return Err(Fault::Invalid);
+    }
+    let old = winner(s.now, s.bridge, &s.ports)?;
+    if s.started && ((old.local == 0) != (s.hello_at != 0)) { return Err(Fault::Invalid); }
+    let (ports, accepted) = update(s, old, now, ingress, rx)?;
+    let v = winner(now, s.bridge, &ports)?;
+    let hello = v.local == 0 && s.hello_at <= now;
+    let hello_at = if v.local != 0 { 0 } else if hello { clock(now, 512)? } else { s.hello_at };
+    let generate = hello || (accepted && v.local == ingress)
+        || old.root != v.root || old.cost != v.cost || old.local != v.local;
+    let message = announcement(s.bridge, v, &ports, now);
+    let mut roles = Vec::new();
+    let mut send = Vec::new();
+    let mut next = Vec::new();
+    for &original in &ports {
+        let mut p = original;
+        if p.hold <= now { p.hold = 0; }
+        if p.id == v.local {
+            roles.push(Role::Root);
+            p.pending = false;
+        } else if stp::designated(local(s.bridge, v, p.id), p.best) {
+            roles.push(Role::Designated);
+            // This bridge now owns the designated information for the segment.
+            p.best = None;
+            p.expires = 0;
+            if generate || ingress == p.id || p.pending {
+                p.pending = p.hold != 0;
+                if !p.pending {
+                    if let Some(mut b) = message {
+                        b.port = p.id;
+                        send.push(Transmission { port: p.id, payload: encode(b) });
+                        p.hold = clock(now, 256)?;
+                    }
+                }
+            }
+        } else {
+            roles.push(Role::Blocked);
+            p.pending = false;
+        }
+        next.push(p);
+    }
+    Ok((State { bridge: s.bridge, ports: next, now, started: true, hello_at },
+        Actions { root: v.root, cost: v.cost, root_port: v.local, roles, send }))
+}
+
+fn perform(s: &State, event: Event<'_>) -> Result<(State, Actions), Fault>
+    ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
+{
+    if !valid(s) { return Err(Fault::Invalid); }
+    match event {
+        Event::Start(now) => {
+            if s.started { return Err(Fault::Invalid); }
+            transition(s, now, 0, None, false)
+        }
+        Event::Advance(now) => {
+            if !s.started { return Err(Fault::Invalid); }
+            transition(s, now, 0, None, true)
+        }
+        Event::Receive(now, ingress, bytes) => {
+            if !s.started || ingress == 0 { return Err(Fault::Invalid); }
+            let Some(b) = decode(bytes) else { return Err(Fault::Invalid); };
+            if !profile(b) { return Err(Fault::Invalid); }
+            transition(s, now, ingress, Some(b), false)
+        }
+    }
+}
+
+/// Errors preserve the entire input snapshot and produce no actions.
+pub fn step(state: State, event: Event<'_>) -> (State, Result<Actions, Fault>)
+    ensures { state.now ≤ result.0.now }
+    ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
+{
+    match perform(&state, event) {
+        Err(e) => (state, Err(e)),
+        Ok((next, actions)) => (next, Ok(actions)),
+    }
+}

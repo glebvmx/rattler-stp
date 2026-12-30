@@ -1,0 +1,43 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌∙◌, ◌≡◌
+from Rattle.bpdu.types use Bpdu
+from Rattle.timed.types use Port
+from Rattle.timed.specs use earlier, due, refresh, supersedes
+from Rattle.timers.specs use expiry
+from RattleGenerated.Prelude use Ok, Some
+
+-- The chosen deadline has not fired iff every enabled input timer
+-- is still in the future. Zero represents a disabled timer.
+abbrev free : ℕ → ℕ → Bool
+free tick time = eqb time 0 || ltb tick time
+
+abbrev all-free : ℕ → List Port → Bool
+all-free tick [] = true
+all-free tick (p ∷ ps) =
+  free tick p.expires && free tick p.hold && all-free tick ps
+
+first : (tick a b : ℕ) → free tick (earlier a b) ≡ (free tick a && free tick b)
+first tick a b = grind_qf
+
+pub earliest : (tick hello : ℕ) (ps : List Port) →
+    free tick (due hello ps) ≡ (free tick hello && all-free tick ps)
+earliest tick hello [] = grind_qf
+earliest tick hello (p ∷ ps) =
+  let a = earlier hello p.expires in
+  let b = earlier a p.hold in
+  earliest tick b ps ∙ grind_qf (first tick a p.hold, first tick hello p.expires)
+
+-- A repeat from the same source refreshes the record even on a priority tie.
+pub same-priority : (bridge : ℕ) (b : Bpdu) → supersedes bridge b b ≡ true
+same-priority bridge b = grind_qf
+
+pub replace : (tick end : ℕ) (p : Port) (b : Bpdu) →
+    expiry tick b.age b.max_age ≡ Some end →
+    refresh tick p b ≡ Ok (record {
+      id = p.id; cost = p.cost; best = Some b; expires = end; hold = p.hold; pending = p.pending;
+    })
+replace tick end p b scheduled = grind_qf

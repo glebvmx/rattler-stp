@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// Negative control. A deadline past the end of the clock cannot be scheduled.
+#![total]
+fn main() -> u8
+    ensures { result ≡ 1 }
+{
+    match timers::deadline(u64::MAX, 1) {
+        None => 0,
+        Some(_) => 1,
+    }
+}

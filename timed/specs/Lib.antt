@@ -1,0 +1,49 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use
+    Bool, Err, Ok, Some, Option, List, None, Result, [], cond, eqb, leb, ltb, not, ℕ, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌
+from Rattle.bpdu.types use Bpdu
+from Rattle.election.specs use Vector
+from Rattle.timers.specs use live, expiry
+from Rattle.stp.types use Port as StaticPort, Fault, Overflow
+from Rattle.stp.specs use scan
+from Rattle.timed.types use Port
+
+abbrev pub earlier : ℕ → ℕ → ℕ
+earlier a b = cond (eqb a 0 || (not (eqb b 0) && ltb b a)) b a
+
+abbrev pub due : ℕ → List Port → ℕ
+due first [] = first
+due first (p ∷ ps) = due (earlier (earlier first p.expires) p.hold) ps
+
+abbrev pub current : ℕ → Port → StaticPort
+current tick p = record {
+    id = p.id; cost = p.cost; best = cond (live tick p.expires) p.best None;
+}
+
+abbrev pub project : ℕ → List StaticPort → List Port → List StaticPort
+project tick acc [] = acc
+project tick acc (p ∷ ps) = project tick (acc ++ [ current tick p ]) ps
+
+abbrev pub winner : ℕ → ℕ → List Port → Result Vector Fault
+winner tick bridge ps = scan bridge [] (project tick [] ps)
+
+
+abbrev pub supersedes : ℕ → Bpdu → Bpdu → Bool
+supersedes bridge b old =
+  cond (eqb b.root old.root)
+    (cond (eqb b.cost old.cost)
+      (cond (eqb b.sender old.sender)
+        (not (eqb b.sender bridge) || leb b.port old.port) (ltb b.sender old.sender))
+      (ltb b.cost old.cost))
+    (ltb b.root old.root)
+
+abbrev pub refresh : ℕ → Port → Bpdu → Result Port Fault
+refresh tick p b = elim (expiry tick b.age b.max_age) [
+    None ↦ Err Overflow
+  | Some e ↦ Ok (record {
+      id = p.id; cost = p.cost; best = Some b; expires = e; hold = p.hold; pending = p.pending;
+    })
+]
+
+abbrev pub next : ℕ → List Port → Option ℕ
+next hello ps = let first = due hello ps in cond (eqb first 0) None (Some first)

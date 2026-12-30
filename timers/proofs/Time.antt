@@ -1,0 +1,74 @@
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.timers.specs use deadline, expiry, live, allowed, tx_age
+from std.Bool use Bool, false, true
+from std.Option use some, none
+from std.Path use ◌≡◌
+
+pub deadline-fits : (now delay : ℕ) → now + delay ≤ 18446744073709551615 →
+    deadline now delay ≡ some (now + delay)
+deadline-fits now delay fits = grind_qf
+
+pub deadline-overflow : (now delay : ℕ) → 18446744073709551615 < now + delay →
+    deadline now delay ≡ none
+deadline-overflow now delay overflow = grind_qf
+
+-- A successful timer operation cannot move the clock backwards or silently
+-- skip a deadline. A receive at that exact tick must wait for Advance.
+pub monotone : (before now due : ℕ) (advance : Bool) →
+    allowed before now due advance ≡ true → before ≤ now
+monotone before now due advance valid = grind_qf
+
+pub no-skip : (before now due : ℕ) (advance : Bool) →
+    0 < due → due < now → allowed before now due advance ≡ false
+no-skip before now due advance running late = grind_qf
+
+pub timers-first : (before due : ℕ) → 0 < due → before ≤ due →
+    (allowed before due due false ≡ false) × (allowed before due due true ≡ true)
+timers-first before due running ordered = (grind_qf, grind_qf)
+
+pub expired-at-reception : (now age limit : ℕ) → limit ≤ age → expiry now age limit ≡ none
+expired-at-reception now age limit stale = grind_qf
+
+-- Starting and refreshing both establish the same exact relation between
+-- the wire age, the local receive tick and the first unusable tick.
+pub refresh : (now age limit : ℕ) → age < limit →
+    now + (limit - age) ≤ 18446744073709551615 →
+    expiry now age limit ≡ some (now + (limit - age))
+refresh now age limit valid fits = grind_qf
+
+pub refresh-overflow : (now age limit : ℕ) → 18446744073709551615 < now + (limit - age) →
+    expiry now age limit ≡ none
+refresh-overflow now age limit overflow = grind_qf
+
+pub exact-expiry : (now age limit due : ℕ) → expiry now age limit ≡ some due →
+    (now < due) × (due + age ≡ now + limit)
+exact-expiry now age limit due result = (grind_qf, grind_qf)
+
+-- Uniqueness also holds for any independently computed deadline satisfying
+-- the elapsed-time equation, without assuming the implementation as input.
+pub unique-deadline : (now age limit a b : ℕ) →
+    a + age ≡ now + limit → b + age ≡ now + limit → a ≡ b
+unique-deadline now age limit a b left right = grind_qf
+
+pub before-limit : (received age limit due now : ℕ) →
+    expiry received age limit ≡ some due → received ≤ now →
+    age + (now - received) < limit → live now due ≡ true
+before-limit received age limit due now accepted ordered fresh =
+  grind_qf (exact-expiry received age limit due accepted).1
+
+pub at-or-after-limit : (received age limit due now : ℕ) →
+    expiry received age limit ≡ some due → received ≤ now →
+    limit ≤ age + (now - received) → live now due ≡ false
+at-or-after-limit received age limit due now accepted ordered stale =
+  grind_qf (exact-expiry received age limit due accepted).1
+
+pub relay-age : (received age limit due now : ℕ) →
+    expiry received age limit ≡ some due → received ≤ now →
+    age + (now - received) + 1 < limit →
+    tx_age now due limit ≡ some (age + (now - received) + 1)
+relay-age received age limit due now accepted ordered fresh =
+  grind_qf (exact-expiry received age limit due accepted).1
+
+pub no-stale-relay : (now due limit : ℕ) → due ≤ now + 1 → tx_age now due limit ≡ none
+no-stale-relay now due limit stale = grind_qf

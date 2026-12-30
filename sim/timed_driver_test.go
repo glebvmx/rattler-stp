@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"errors"
+	"math"
+	"reflect"
+	"slices"
+	"testing"
+)
+
+func TestTimedWire(t *testing.T) {
+	input := newTimed(examples()[0].g.initial[0])
+	want := newTimed(input.bridge)
+	want.started, want.now, want.helloAt, want.due = true, 9, 521, 265
+	want.timers[0].hold = 265
+	want.root, want.roles = want.id, []byte{designated}
+	raw := input.appendState(nil)
+	raw = append(raw, 1)
+	for _, v := range []uint64{9, 521, 0, 265} {
+		raw = be.AppendUint64(raw, v)
+	}
+	raw = append(raw, 0)
+	if !bytes.Equal(want.appendTimedState(nil), raw) {
+		t.Fatal("inconsistent timer encoding")
+	}
+	raw = be.AppendUint64(raw, 265)
+	raw = be.AppendUint64(raw, want.id)
+	raw = append(raw, 0, 0, 0, 0, 0, 0, designated, 1, 0x80, 1)
+	raw = append(raw, initialFrame[:]...)
+	actual, tx, err := parseTimed(input, raw)
+	if err != nil || !reflect.DeepEqual(actual, want) || !slices.Equal(tx, []action{{0x8001, initialFrame}}) {
+		t.Fatalf("parsed %+v, tx %v, error %v", actual, tx, err)
+	}
+	for cut := range len(raw) {
+		if _, _, err := parseTimed(input, raw[:cut]); err == nil {
+			t.Fatalf("accepted %d-byte prefix", cut)
+		}
+	}
+	for _, offset := range []int{49, 82} {
+		bad := bytes.Clone(raw)
+		bad[offset] = 2
+		if _, _, err := parseTimed(input, bad); err == nil {
+			t.Fatalf("accepted malformed flag at %d", offset)
+		}
+	}
+	be.PutUint64(raw[83:], 9)
+	if _, _, err := parseTimed(input, raw); err == nil {
+		t.Fatal("accepted stale deadline")
+	}
+}
+
+func TestTimedDriver(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration requires STP_DRIVER")
+	}
+	d, err := openDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := d.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	pair := newTimed(examples()[0].g.initial[1])
+	two := newTimed(examples()[2].g.initial[1])
+	const p, q = 0x8001, 0x8002
+
+	apply := func(t *testing.T, b timedBridge, e event) (timedBridge, []action) {
+		t.Helper()
+		next, tx, err := d.timed(b, e)
+		if err != nil {
+			t.Fatalf("event %+v at tick %d, due %d: %v", e, b.now, b.due, err)
+		}
+		return next, tx
+	}
+	reject := func(t *testing.T, b timedBridge, e event, want error) {
+		t.Helper()
+		next, tx, err := d.timed(b, e)
+		if !errors.Is(err, want) || len(tx) != 0 || !reflect.DeepEqual(next, b) {
+			t.Fatalf("expected %v without transition for %+v, got %+v, tx %v, error %v", want, e, next, tx, err)
+		}
+	}
+
+	t.Run("hello", func(t *testing.T) {
+		b, tx := apply(t, pair, event{kind: start, now: 20})
+		if len(tx) != 1 || b.helloAt != 532 || b.due != 276 || b.timers[0].hold != 276 {
+			t.Fatalf("start %+v tx %v", b, tx)
+		}
+		b, out := apply(t, b, event{kind: advance, now: 276})
+		if len(out) != 0 || b.due != 532 {
+			t.Fatalf("hold %+v tx %v", b, out)
+		}
+		b, out = apply(t, b, event{kind: advance, now: 532})
+		if !slices.Equal(tx, out) || b.helloAt != 1044 || b.due != 788 {
+			t.Fatalf("hello %+v tx %v", b, out)
+		}
+	})
+	t.Run("clock", func(t *testing.T) {
+		reject(t, pair, event{kind: advance}, invalid)
+		reject(t, pair, event{receive, 0, p, initialFrame[:]}, invalid)
+		b, _ := apply(t, pair, event{kind: start, now: 20})
+		for _, e := range []event{
+			{kind: start, now: 20}, {kind: advance, now: 19}, {kind: advance, now: 277},
+			{kind: advance, now: 20, ingress: p}, {receive, 276, p, initialFrame[:]},
+			{receive, 20, q, initialFrame[:]}, {receive, 19, p, initialFrame[:]},
+		} {
+			reject(t, b, e, invalid)
+		}
+		for _, offset := range []int{49, 82} {
+			buf := b.appendTimedState(make([]byte, 4))
+			buf[4+offset] = 2
+			if _, err := d.exchange(buf, event{kind: advance, now: 20}, timedFrame); !errors.Is(err, invalid) {
+				t.Fatalf("invalid request flag at %d got %v", offset, err)
+			}
+		}
+		// Static and timed requests may share the same process in either order.
+		if _, _, err := d.step(pair.bridge, event{kind: start}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("max_age", func(t *testing.T) {
+		b, _ := apply(t, pair, event{kind: start})
+		f := initialFrame
+		for _, age := range []uint16{5120, 5121} {
+			be.PutUint16(f[27:], age)
+			reject(t, b, event{receive, 10, p, f[:]}, invalid)
+		}
+		be.PutUint16(f[27:], 5119)
+		b, _ = apply(t, b, event{receive, 10, p, f[:]})
+		if b.parent != p || b.due != 11 || b.helloAt != 0 {
+			t.Fatalf("one tick left %+v", b)
+		}
+		reject(t, b, event{receive, 11, p, initialFrame[:]}, invalid)
+		b, _ = apply(t, b, event{kind: advance, now: 11})
+		if b.parent != 0 || b.root != b.id || b.ports[0].present || b.helloAt != 523 {
+			t.Fatalf("expired %+v", b)
+		}
+		b, _ = apply(t, b, event{receive, 11, p, initialFrame[:]})
+		if b.parent != p || b.timers[0].expires != 5131 {
+			t.Fatalf("same-tick refresh %+v", b)
+		}
+	})
+	t.Run("refresh", func(t *testing.T) {
+		b, _ := apply(t, pair, event{kind: start})
+		b, _ = apply(t, b, event{receive, 1, p, initialFrame[:]})
+		b, _ = apply(t, b, event{receive, 200, p, initialFrame[:]})
+		worse := initialFrame
+		be.PutUint32(worse[13:], 1)
+		b, _ = apply(t, b, event{receive, 240, p, worse[:]})
+		b, _ = apply(t, b, event{kind: advance, now: 256})
+		if b.due != 5320 || b.helloAt != 0 || b.ports[0].best != initialFrame {
+			t.Fatalf("refresh %+v", b)
+		}
+		b, _ = apply(t, b, event{kind: advance, now: 5121})
+		if b.parent != p {
+			t.Fatalf("expired before refreshed deadline %+v", b)
+		}
+		b, tx := apply(t, b, event{kind: advance, now: 5320})
+		if b.parent != 0 || b.helloAt != 5832 || len(tx) != 1 {
+			t.Fatalf("root timeout %+v tx %v", b, tx)
+		}
+	})
+	t.Run("simultaneous_expiry", func(t *testing.T) {
+		b, _ := apply(t, two, event{kind: start})
+		b, _ = apply(t, b, event{receive, 1, p, initialFrame[:]})
+		b, _ = apply(t, b, event{receive, 1, q, initialFrame[:]})
+		b, tx := apply(t, b, event{kind: advance, now: 256})
+		if !slices.Equal(b.roles, []byte{rootPort, blocked}) || len(tx) != 0 ||
+			b.timers[0].expires != 5121 || b.timers[1].expires != 5121 {
+			t.Fatalf("unexpected blocked port or hold release %+v tx %v", b, tx)
+		}
+		b, tx = apply(t, b, event{kind: advance, now: 5121})
+		if b.root != b.id || b.ports[0].present || b.ports[1].present ||
+			len(tx) != 2 || tx[0].port != p || tx[1].port != q {
+			t.Fatalf("simultaneous expiration %+v tx %v", b, tx)
+		}
+	})
+	t.Run("sender_port_change", func(t *testing.T) {
+		b, _ := apply(t, pair, event{kind: start})
+		b, _ = apply(t, b, event{receive, 1, p, initialFrame[:]})
+		f := initialFrame
+		be.PutUint16(f[25:], q)
+		b, _ = apply(t, b, event{receive, 2, p, f[:]})
+		if b.ports[0].best != f || b.timers[0].expires != 5122 {
+			t.Fatalf("remote sender port change did not refresh %+v", b)
+		}
+	})
+	t.Run("hold", func(t *testing.T) {
+		b, _ := apply(t, two, event{kind: start})
+		b, tx := apply(t, b, event{receive, 30, p, initialFrame[:]})
+		if len(tx) != 0 || !b.timers[1].pending {
+			t.Fatalf("expected hold %+v tx %v", b, tx)
+		}
+		// A refresh during hold changes both the age and the root timer profile.
+		f := initialFrame
+		be.PutUint16(f[27:], 127)
+		be.PutUint16(f[29:], 18*256)
+		be.PutUint16(f[31:], 3*256)
+		be.PutUint16(f[33:], 13*256)
+		b, tx = apply(t, b, event{receive, 120, p, f[:]})
+		if len(tx) != 0 || b.timers[0].expires != 120+18*256-127 {
+			t.Fatalf("unexpected refresh %+v tx %v", b, tx)
+		}
+		b, tx = apply(t, b, event{kind: advance, now: 256})
+		be.PutUint32(f[13:], uint32(two.ports[0].cost))
+		be.PutUint64(f[17:], two.id)
+		be.PutUint16(f[25:], q)
+		be.PutUint16(f[27:], 127+256-120+1)
+		if !slices.Equal(tx, []action{{q, f}}) || b.timers[1].pending || b.timers[1].hold != 512 {
+			t.Fatalf("hold sent stale configuration %+v tx %v want %v", b, tx, f)
+		}
+		b, _ = apply(t, b, event{kind: advance, now: 512})
+		b, tx = apply(t, b, event{kind: advance, now: b.due})
+		if b.root != b.id || b.helloAt != b.now+512 || len(tx) != 2 || !bytes.Equal(tx[0].data[27:], initialFrame[27:]) {
+			t.Fatalf("did not restore local timer values %+v tx %v", b, tx)
+		}
+	})
+	t.Run("no_expired_relay", func(t *testing.T) {
+		b, _ := apply(t, two, event{kind: start})
+		b, _ = apply(t, b, event{kind: advance, now: 256})
+		f := initialFrame
+		be.PutUint16(f[27:], 5119)
+		b, tx := apply(t, b, event{receive, 300, p, f[:]})
+		if b.parent != p || len(tx) != 0 || b.due != 301 {
+			t.Fatalf("expired relay %+v tx %v", b, tx)
+		}
+	})
+	t.Run("invalid_profile", func(t *testing.T) {
+		b, _ := apply(t, pair, event{kind: start})
+		for _, edit := range []struct {
+			offset int
+			value  uint16
+		}{
+			{31, 0}, {31, 10*256 + 1}, {29, 5 * 256}, {29, 41 * 256}, {33, 3 * 256}, {33, 31 * 256},
+			{31, 10 * 256}, {33, 10 * 256},
+		} {
+			f := initialFrame
+			be.PutUint16(f[edit.offset:], edit.value)
+			reject(t, b, event{receive, 1, p, f[:]}, invalid)
+		}
+	})
+	t.Run("overflow", func(t *testing.T) {
+		reject(t, pair, event{kind: start, now: math.MaxUint64 - 511}, overflow)
+		b, _ := apply(t, pair, event{kind: start, now: math.MaxUint64 - 512})
+		if b.helloAt != math.MaxUint64 {
+			t.Fatalf("lost maximum deadline %+v", b)
+		}
+		reject(t, b, event{receive, b.now, p, initialFrame[:]}, overflow)
+		b, _ = apply(t, b, event{kind: advance, now: b.due})
+		reject(t, b, event{kind: advance, now: math.MaxUint64}, overflow)
+		b, _ = apply(t, pair, event{kind: start})
+		f := initialFrame
+		be.PutUint32(f[13:], math.MaxUint32)
+		reject(t, b, event{receive, 1, p, f[:]}, overflow)
+	})
+}

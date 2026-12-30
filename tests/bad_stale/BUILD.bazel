@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bad_stale",
+    tags = ["manual"],
+    deps = ["//timed:timed", "//codec:bpdu", "@rattle//library/std"],
+)

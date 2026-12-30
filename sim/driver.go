@@ -18,6 +18,7 @@ const (
 	start byte = iota
 	receive
 	canonicalize
+	advance
 )
 
 const (
@@ -60,7 +61,7 @@ type action struct {
 
 var (
 	invalid  = errors.New("invalid input")
-	overflow = errors.New("path cost overflow")
+	overflow = errors.New("arithmetic overflow")
 )
 
 type driver struct {
@@ -123,12 +124,16 @@ func (d *driver) call(b bridge, e event) ([]byte, error) {
 		return nil, errors.New("request exceeds wire format limits")
 	}
 	buf := b.appendState(make([]byte, 4, 4+fixed+40*len(b.ports)+len(e.data)))
+	return d.exchange(buf, e, 0)
+}
+
+func (d *driver) exchange(buf []byte, e event, mode uint32) ([]byte, error) {
 	buf = append(buf, e.kind)
 	buf = be.AppendUint64(buf, e.now)
 	buf = be.AppendUint16(buf, e.ingress)
 	buf = be.AppendUint16(buf, uint16(len(e.data)))
 	buf = append(buf, e.data...)
-	be.PutUint32(buf, uint32(len(buf)-4))
+	be.PutUint32(buf, uint32(len(buf)-4)|mode)
 	if _, err := d.in.Write(buf); err != nil {
 		return nil, fmt.Errorf("write request: %w", err)
 	}
@@ -168,8 +173,16 @@ func (d *driver) step(b bridge, e event) (bridge, []action, error) {
 }
 
 func parseStep(b bridge, raw []byte) (bridge, []action, error) {
+	next, raw, err := parseState(b, raw)
+	if err != nil {
+		return b, nil, err
+	}
+	return parseActions(next, raw)
+}
+
+func parseState(b bridge, raw []byte) (bridge, []byte, error) {
 	n := len(b.ports)
-	if len(raw) < 9+40*n+14+n+1 || be.Uint64(raw) != b.id || int(raw[8]) != n {
+	if len(raw) < 9+40*n || be.Uint64(raw) != b.id || int(raw[8]) != n {
 		return b, nil, errors.New("short response or changed bridge configuration")
 	}
 	raw = raw[9:]
@@ -186,6 +199,14 @@ func parseStep(b bridge, raw []byte) (bridge, []action, error) {
 		next.ports[i] = p
 		raw = raw[40:]
 	}
+	return next, raw, nil
+}
+
+func parseActions(next bridge, raw []byte) (bridge, []action, error) {
+	n := len(next.ports)
+	if len(raw) < 14+n+1 {
+		return next, nil, errors.New("short response actions")
+	}
 	next.root = be.Uint64(raw)
 	next.cost = be.Uint32(raw[8:])
 	next.parent = be.Uint16(raw[12:])
@@ -193,7 +214,7 @@ func parseStep(b bridge, raw []byte) (bridge, []action, error) {
 	count := int(raw[14+n])
 	raw = raw[15+n:]
 	if len(raw) != count*(2+frameLen) {
-		return b, nil, errors.New("invalid transmission count")
+		return next, nil, errors.New("invalid transmission count")
 	}
 	tx := make([]action, count)
 	for i := range tx {

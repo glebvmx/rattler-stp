@@ -50,22 +50,80 @@ fn state(input: &mut &[u8]) -> Option<State> {
     Some(State { bridge, ports })
 }
 
-fn response(s: State, a: Actions) -> Option<Vec<u8>> {
-    let mut out = vec![0u8];
-    out.extend_from_slice(&s.bridge.to_be_bytes());
-    if s.ports.len() > 255 { return None; }
-    out.push(s.ports.len() as u8);
+fn flag(input: &mut &[u8]) -> Option<bool> {
+    match byte(input)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+fn timed_state(s: State, input: &mut &[u8]) -> Option<timed::State> {
+    let started = flag(input)?;
+    let now = wide(input)?;
+    let hello_at = wide(input)?;
+    let mut ports = Vec::new();
     for p in &s.ports {
-        out.extend_from_slice(&p.id.to_be_bytes());
-        out.extend_from_slice(&p.cost.to_be_bytes());
-        match p.best {
-            None => out.extend_from_slice(&[0; 36]),
-            Some(b) => {
-                out.push(1);
-                out.extend_from_slice(&encode(b));
-            }
+        let expires = wide(input)?;
+        let hold = wide(input)?;
+        let pending = flag(input)?;
+        ports.push(timed::Port {
+            id: p.id, cost: p.cost, best: p.best, expires, hold, pending,
+        });
+    }
+    Some(timed::State { bridge: s.bridge, ports, started, now, hello_at })
+}
+
+fn header(bridge: u64, count: usize) -> Option<Vec<u8>> {
+    if count > 255 { return None; }
+    let mut out = vec![0u8];
+    out.extend_from_slice(&bridge.to_be_bytes());
+    out.push(count as u8);
+    Some(out)
+}
+
+fn append_port(out: &mut Vec<u8>, p: Port) {
+    out.extend_from_slice(&p.id.to_be_bytes());
+    out.extend_from_slice(&p.cost.to_be_bytes());
+    match p.best {
+        None => out.extend_from_slice(&[0; 36]),
+        Some(b) => {
+            out.push(1);
+            out.extend_from_slice(&encode(b));
         }
     }
+}
+
+fn response(s: State, a: Actions) -> Option<Vec<u8>> {
+    let mut out = header(s.bridge, s.ports.len())?;
+    for &p in &s.ports {
+        append_port(&mut out, p);
+    }
+    actions(out, a)
+}
+
+fn timed_response(s: timed::State, a: Actions) -> Option<Vec<u8>> {
+    let mut out = header(s.bridge, s.ports.len())?;
+    for p in &s.ports {
+        append_port(&mut out, Port { id: p.id, cost: p.cost, best: p.best });
+    }
+    out.push(if s.started { 1 } else { 0 });
+    out.extend_from_slice(&s.now.to_be_bytes());
+    out.extend_from_slice(&s.hello_at.to_be_bytes());
+    for p in &s.ports {
+        out.extend_from_slice(&p.expires.to_be_bytes());
+        out.extend_from_slice(&p.hold.to_be_bytes());
+        out.push(if p.pending { 1 } else { 0 });
+    }
+    let due = match timed::next_deadline(&s) {
+        None => 0,
+        Some(t) => t,
+    };
+    out.extend_from_slice(&due.to_be_bytes());
+    actions(out, a)
+}
+
+fn actions(mut out: Vec<u8>, a: Actions) -> Option<Vec<u8>> {
     out.extend_from_slice(&a.root.to_be_bytes());
     out.extend_from_slice(&a.cost.to_be_bytes());
     out.extend_from_slice(&a.root_port.to_be_bytes());
@@ -85,18 +143,39 @@ fn response(s: State, a: Actions) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn request(mut input: &[u8]) -> Option<Vec<u8>> {
-    let s = state(&mut input)?;
-    let kind = byte(&mut input)?;
-    let now = wide(&mut input)?;
-    let ingress = short(&mut input)?;
-    let size = short(&mut input)?;
+fn event_header(input: &mut &[u8]) -> Option<(u8, u64, u16)> {
+    let kind = byte(input)?;
+    let now = wide(input)?;
+    let ingress = short(input)?;
+    let size = short(input)?;
     if input.len() != size as usize { return None; }
+    if (kind == 0 || kind == 3) && (ingress != 0 || size != 0) { return None; }
+    Some((kind, now, ingress))
+}
+
+fn timed_request(s: State, mut input: &[u8]) -> Option<Vec<u8>> {
+    let b = timed_state(s, &mut input)?;
+    let (kind, now, ingress) = event_header(&mut input)?;
     let event = match kind {
-        0 => {
-            if ingress != 0 || size != 0 { return None; }
-            Event::Start(now)
-        }
+        0 => timed::Event::Start(now),
+        1 => timed::Event::Receive(now, ingress, input),
+        3 => timed::Event::Advance(now),
+        _ => return None,
+    };
+    let (next, result) = timed::step(b, event);
+    match result {
+        Ok(a) => timed_response(next, a),
+        Err(Fault::Invalid) => None,
+        Err(Fault::Overflow) => Some(vec![2u8]),
+    }
+}
+
+fn request(mut input: &[u8], with_timers: bool) -> Option<Vec<u8>> {
+    let s = state(&mut input)?;
+    if with_timers { return timed_request(s, input); }
+    let (kind, now, ingress) = event_header(&mut input)?;
+    let event = match kind {
+        0 => Event::Start(now),
         1 => Event::Receive(now, ingress, input),
         2 => {
             let mut out = vec![0u8];
@@ -146,11 +225,13 @@ fn main() -> u8 {
             1 => return 0,
             _ => return 2,
         }
-        let n = u32::from_be_bytes(header);
+        let word = u32::from_be_bytes(header);
+        let with_timers = word & 0x80000000 != 0;
+        let n = word & 0x7fffffff;
         if n > 65535 { return 2; }
         let mut body = vec![0u8; n as usize];
         if read_full(&mut body) != 0 { return 2; }
-        let out = match request(&body) {
+        let out = match request(&body, with_timers) {
             Some(result) => result,
             None => vec![1u8],
         };
