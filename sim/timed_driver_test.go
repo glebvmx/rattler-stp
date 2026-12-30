@@ -321,6 +321,24 @@ func TestTimedDriver(t *testing.T) {
 			t.Fatalf("incorrect active deadlines %+v", b)
 		}
 		b, _ = apply(t, b, event{kind: advance, now: end - 2244})
+		// Fork here. A better root discards the record on q. Extending that
+		// discarded record to the new Max Age would spuriously overflow.
+		better := initialFrame
+		be.PutUint64(better[5:], 0)
+		be.PutUint32(better[13:], 1)
+		be.PutUint64(better[17:], 1)
+		be.PutUint16(better[27:], 4000)
+		switched, tx := apply(t, b, event{receive, end - 2200, p, better[:]})
+		if switched.root != 0 || switched.parent != p || switched.maxAge != 5120 ||
+			switched.timers[0].expires != end-1080 || switched.timers[1].expires != 0 ||
+			switched.ports[1].present || switched.roles[1] != designated ||
+			len(tx) != 1 || tx[0].port != q || be.Uint16(tx[0].data[27:]) != 4001 {
+			t.Fatalf("bad profile switch %+v tx %v", switched, tx)
+		}
+		// Keeping q blocked instead requires a real, representable deadline.
+		be.PutUint64(better[5:], 1)
+		be.PutUint32(better[13:], 0)
+		reject(t, b, event{receive, end - 2200, p, better[:]}, overflow)
 		b, _ = apply(t, b, event{kind: advance, now: end - 963})
 		if b.parent != q || b.root != 1 || b.cost != 2 || b.due != end-765 || b.maxAge != 1536 {
 			t.Fatalf("failed backup promotion near clock limit %+v", b)

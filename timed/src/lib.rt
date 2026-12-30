@@ -265,18 +265,21 @@ fn transition(s: &State, now: u64, ingress: u16, rx: Option<Bpdu>, advance: bool
     let mut next = Vec::new();
     for &original in &ports {
         let mut p = original;
-        // Fresh records already use the elected limit (§8.5.6.1).
-        if p.best.is_some() && !(accepted && p.id == ingress) && s.max_age != values.max_age {
+        let mut own = stp::designated(local(s.bridge, v, p.id), p.best);
+        // Retiming is only meaningful for a retained remote record. A
+        // designated port discards its old one, and a fresh record already
+        // uses the elected limit. A shorter limit may also end a record now.
+        if !own && !(accepted && p.id == ingress) && s.max_age != values.max_age {
             let Some(end) = retime(now, p.expires, s.max_age, values.max_age)
                 else { return Err(Fault::Overflow); };
             p.expires = end;
-            if end == 0 { p.best = None; }
+            if end == 0 { own = true; }
         }
         if p.hold <= now { p.hold = 0; }
         if p.id == v.local {
             roles.push(Role::Root);
             p.pending = false;
-        } else if stp::designated(local(s.bridge, v, p.id), p.best) {
+        } else if own {
             roles.push(Role::Designated);
             // This bridge now owns the designated information for the segment.
             p.best = None;
