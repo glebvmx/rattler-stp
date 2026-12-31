@@ -126,6 +126,12 @@ func (s rapidNetwork) apply(d *driver, g *topology, i int, e event) error {
 				be.Uint64(f[17:]) != b.id || be.Uint16(f[25:]) != a.port {
 				return fmt.Errorf("invalid proposal on %016x/%04x", b.id, a.port)
 			}
+		case 0x44: // Alternate Agreement, both data controls off
+			f[4] = 0x0e
+			if e.kind != receive || e.ingress != a.port || b.roles[p] != blocked ||
+				b.gates[p].learn || b.gates[p].forward || !slices.Equal(f[:], e.data) {
+				return fmt.Errorf("invalid alternate agreement on %016x/%04x", b.id, a.port)
+			}
 		case 0x78: // Root, Agreement, Learning, Forwarding
 			f[4] = 0x0e
 			if e.kind != receive || e.ingress != a.port || b.roles[p] != rootPort ||
@@ -220,6 +226,29 @@ func rapidTrace(path []int) string {
 	return strings.Join(parts, ",")
 }
 
+func rapidReplay(path []int, stall bool) string {
+	trace := rapidTrace(path)
+	if !stall {
+		return trace
+	}
+	if trace == "" {
+		return "stall"
+	}
+	return trace + ",stall"
+}
+
+// Withhold every remaining frame while advancing each bridge twice.
+func (s rapidNetwork) stall(d *driver, g *topology) error {
+	for _, tick := range []uint64{3840, 7680} {
+		for j := range s.nodes {
+			if err := s.apply(d, g, j, event{kind: advance, now: tick}); err != nil {
+				return fmt.Errorf("stalled at tick %d on node %d: %w", tick, j, err)
+			}
+		}
+	}
+	return nil
+}
+
 func searchRapid(d *driver, f fixture, budget int) (stats, error) {
 	var m stats
 	if budget < 1 {
@@ -266,7 +295,13 @@ func searchRapid(d *driver, f fixture, budget int) (stats, error) {
 			m.states++
 			m.maxDepth = max(m.maxDepth, len(path))
 		}
-		if drained {
+		if !drained {
+			// Freeze every FIFO prefix, including partially synchronized
+			// triangles. These probes must not mutate the BFS frontier.
+			if err := v.state.clone().stall(d, f.g); err != nil {
+				return m, fmt.Errorf("%w (replay with -mode rstp -case %s -replay %s)", err, f.name, rapidReplay(v.path, true))
+			}
+		} else {
 			m.terminals++
 			if err := v.state.clone().finish(d, f.g, o); err != nil {
 				return m, witness(v.path, err)
@@ -279,7 +314,7 @@ func searchRapid(d *driver, f fixture, budget int) (stats, error) {
 	return m, nil
 }
 
-func simulateRapid(d *driver, g *topology, prefix []int, r *rand.Rand) (rapidNetwork, []int, error) {
+func simulateRapid(d *driver, g *topology, prefix []int, r *rand.Rand, stall bool) (rapidNetwork, []int, error) {
 	s, err := bootRapid(d, g)
 	if err != nil {
 		return s, nil, err
@@ -293,6 +328,12 @@ func simulateRapid(d *driver, g *topology, prefix []int, r *rand.Rand) (rapidNet
 			}
 		}
 		n := len(path)
+		if stall && n == len(prefix) {
+			if len(choices) == 0 {
+				return s, path, fmt.Errorf("stall after quiescence at step %d", n)
+			}
+			return s, path, s.stall(d, g)
+		}
 		if len(choices) == 0 {
 			if n < len(prefix) {
 				return s, path, fmt.Errorf("trace continues past quiescence at step %d", n)
@@ -323,11 +364,17 @@ func runRapid(d *driver, name, replay string, budget, count int, seed uint64) er
 		return fmt.Errorf("invalid random seed range")
 	}
 	var prefix []int
+	stall := false
 	if replay != "" {
 		if name == "" {
 			return fmt.Errorf("-replay requires -case")
 		}
-		for _, part := range strings.Split(replay, ",") {
+		parts := strings.Split(replay, ",")
+		if parts[len(parts)-1] == "stall" {
+			stall = true
+			parts = parts[:len(parts)-1]
+		}
+		for _, part := range parts {
 			ch, err := strconv.Atoi(part)
 			if err != nil || ch < 0 {
 				return fmt.Errorf("invalid channel %q", part)
@@ -346,7 +393,7 @@ func runRapid(d *driver, name, replay string, budget, count int, seed uint64) er
 			}
 			fmt.Printf("rstp %s states=%d transitions=%d terminals=%d max_depth=%d replay=ok\n", f.name, m.states, m.transitions, m.terminals, m.maxDepth)
 		}
-		end, path, err := simulateRapid(d, f.g, prefix, nil)
+		end, path, err := simulateRapid(d, f.g, prefix, nil, stall)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.name, err)
 		}
@@ -359,7 +406,7 @@ func runRapid(d *driver, name, replay string, budget, count int, seed uint64) er
 					fmt.Printf("  port=%04x role=%s forward=%t\n", p.id, role, b.gates[i].forward)
 				}
 			}
-			fmt.Printf("trace=%s\n", rapidTrace(path))
+			fmt.Printf("trace=%s\n", rapidReplay(path, stall))
 			return nil
 		}
 	}
@@ -370,7 +417,7 @@ func runRapid(d *driver, name, replay string, budget, count int, seed uint64) er
 	for i := range count {
 		k := seed + uint64(i)
 		r := rand.New(rand.NewPCG(k, 7))
-		_, path, err := simulateRapid(d, randomTopology(r), nil, r)
+		_, path, err := simulateRapid(d, randomTopology(r), nil, r, false)
 		if err != nil {
 			return fmt.Errorf("replay with -mode rstp -random 1 -seed %d: %w", k, err)
 		}

@@ -280,9 +280,11 @@ use the field layout above and byte 35 (Version 1 Length) must be zero.
 It checks the low 12 bits of the Port ID and rejects expired information.
 No Ethernet header, LLC or padding enters the codec.
 
-The [transition](rapid/src/lib.rt) accepts two flag combinations. Proposal
+The [transition](rapid/src/lib.rt) accepts three point-to-point flag combinations. Proposal
 (`0x0e`) indicates a discarding Designated port. Agreement (`0x78`) carries
-the Root role with Learning and Forwarding set. In this model an Agreement
+the Root role with Learning and Forwarding set. An Alternate
+receiving an accepted Proposal acknowledges it with Agreement (0x44)
+while keeping Learning and Forwarding clear. In this model an Agreement
 echoes the proposal's four priority fields. There is no generation number.
 Two successive proposals with identical fields are indistinguishable.
 The model assumes trusted, unmodified frames in reliable directional FIFOs.
@@ -311,15 +313,32 @@ It fixes Message Age, Max Age, Hello Time and Forward Delay to 0, 5120,
    and port. Other valid echoes have no effect on election. Alternate
    and Backup always discard. The gate representation maps phases 1 and
    2 to Discarding (blocked or waiting), 3 to Learning and 4 to Forwarding.
-   Without agreement a Designated port spends one Forward Delay waiting
-   and another learning. `Advance(t)` processes due gates. Serve the
+   Without agreement only a Designated port on the root bridge may enter
+   Learning at its first deadline, and only with a retained advertisement.
+   A silent port repeats the interval. After synchronization a non-root
+   bridge waits for a matching echo on each Designated port. Retained
+   proposals can predate the root change. Learning lasts another
+   Forward Delay before forwarding. `Advance(t)` processes due gates. Serve the
    earliest nonzero deadline before a same-tick arrival. Skipped deadlines
    and backwards time are invalid. Unrepresentable deadlines return Overflow.
 
 The [scheduler](sim/rapid_network.go) completes all exchanges at tick zero,
-then advances each bridge at ticks 3840 and 7680. This ordering matters.
-Delaying all proposals in a triangle past both waits could let every
-endpoint forward. The bounded checks exclude such schedules.
+then advances each bridge at ticks 3840 and 7680. A separate regression
+delays every initial frame through three waits on a triangle and parallel
+links and then drains the queues. This cold profile has no peer expiry
+after an observation. Use rstime for link changes and loss of refresh.
+
+For a separate cold experiment on a homogeneous shared LAN, use
+`rapid::step_on(state, event, true)` or driver kind 13 with the kind 9
+envelope. Each bridge must have exactly one port. A second attachment could
+forward before delayed self-frames identify a Backup. The transition rejects
+other port counts on every event. Select the medium once and start with
+a new snapshot. All ports
+send Designated information (0x0c) instead of Proposals. An incoming
+Proposal contributes priority information but never triggers an Agreement.
+An echo cannot open a gate. Both Root and Designated use the delay path.
+A change of root, cost or root port restarts the waits. This mode does
+not simulate Ethernet contention or mixed port media.
 
 ### Migration limits
 
@@ -327,8 +346,8 @@ Choose the protocol before starting a run. Switching requires empty queues
 and a fresh state. The classic decoder retains its original policy for the
 version byte of type 0 Configuration BPDUs. It rejects type 2. The rapid
 profile rejects classic Configuration and TCN payloads. An unanswered
-proposal uses the delay path without negotiating a different wire version.
-There is no automatic protocol migration, shared-media or edge handling,
+proposal never negotiates a different wire version.
+There is no automatic protocol migration, per-port medium selection or edge handling,
 periodic refresh, expiry, link repair, TC propagation or FDB handling in
 rapid mode. The timed, topology and fault exercises use classic STP.
 
@@ -342,7 +361,8 @@ target one local port. An error leaves state unchanged.
 * Start schedules Hello every 512 ticks. Every enabled port advertises its
   role, including Root and Alternate as explicit heartbeats in this profile.
   A Designated advertisement replaces the previous one even if worse.
-  Other roles withdraw the peer candidate. A matching Agreement echoes the
+  A learning Designated port sends 0x1c before TC, with Learning set and
+  Proposal clear. Other roles withdraw the peer candidate. A matching Agreement echoes the
   proposed vector. A different echo cannot extend a lifetime.
 * A valid observation lasts for the lesser of three Hello intervals and
   Max Age minus received Message Age. The endpoint closes on expiry.
@@ -380,7 +400,8 @@ returned by the same profile. It does not authenticate caller state.
 ## Port migration
 
 [`migration::step`](migration/src/lib.rt) wraps the timed profile. Each
-port starts in rapid mode and uses a port number with a nonzero low byte.
+port starts in rapid mode. The low eight bits of each port ID must be
+nonzero and unique across all ports, including disabled ports.
 The caller can configure a host-facing edge with optional BPDU Guard.
 Feed the earliest deadline to Advance before same-tick network input.
 The timed depth and refresh constraints still apply.
@@ -397,7 +418,8 @@ The timed depth and refresh constraints still apply.
   On expiry the mode remains classic until rapid reception. An
   Agreement arriving during a profile change cannot grant a fast open.
   A rapid Agreement can only refresh a port or open it after that port
-  has sent a Proposal in its current generation. A profile or generation
+  has sent a Proposal in its current generation. A Learning advertisement
+  preserves an outstanding Proposal and cannot create one. A profile or generation
   change clears the pending bit even when Max Age suppresses TX. Repeated
   copies cannot substitute for the first outgoing Proposal.
   Explicit Mcheck on an enabled non-edge port starts a fresh rapid probe by locally

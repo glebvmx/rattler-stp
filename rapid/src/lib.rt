@@ -30,7 +30,7 @@ fn agrees(ours: Bpdu, ingress: u16, wire: Option<Bpdu>) -> bool
     ensures { result ≡ specs.agrees ours ingress wire }
 {
     match wire {
-        Some(b) => ours.port == ingress && b.flags == 120 && same(ours, b),
+        Some(b) => ours.port == ingress && (b.flags == 120 || b.flags == 68) && same(ours, b),
         None => false,
     }
 }
@@ -100,16 +100,17 @@ fn profile(b: Bpdu) -> bool {
     b.port % 4096 != 0 && b.age == 0 && b.max_age == 5120 && b.hello == 512 && b.delay == 3840
 }
 
-fn consistent(s: &State, v: Vector, p: Port, g: Gate) -> bool {
+fn consistent(s: &State, v: Vector, p: Port, g: Gate, shared: bool) -> bool {
     if !s.started {
         return p.best.is_none() && g.phase == 0 && g.since == 0 && g.due == 0;
     }
     if let Some(b) = p.best {
-        if !profile(b) || b.flags != 14 { return false; }
+        if !profile(b) || (b.flags != 14 && !(shared && b.flags == 12)) { return false; }
     }
     let r = role(v.local, proposal(s.bridge, v, p.id), p.best);
     if g.phase == 2 || g.phase == 3 {
-        return r == 2 && g.since <= s.now && s.now < g.due && g.due - g.since == 3840;
+        return (r == 2 || (shared && r == 1)) && (g.phase != 3 || p.best.is_some()) &&
+            g.since <= s.now && s.now < g.due && g.due - g.since == 3840;
     }
     if g.since != 0 || g.due != 0 { return false; }
     if r == 1 || r == 2 { g.phase == 4 } else { g.phase == 1 }
@@ -117,9 +118,12 @@ fn consistent(s: &State, v: Vector, p: Port, g: Gate) -> bool {
 
 // Agreement carries the proposal's priority fields. It is never an election
 // candidate. The returned bit also permits a repeated proposal to resync.
-fn collect(s: &State, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
+fn collect(s: &State, shared: bool, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
     -> Result<(Vec<Port>, bool), Fault>
 {
+    // The single shared segment has one attachment per bridge. Multiple
+    // attachments can both open before a delayed self-frame selects Backup.
+    if shared && s.ports.len() != 1 { return Err(Fault::Invalid); }
     if s.ports.len() != s.gates.len() || s.ports.len() > 255 { return Err(Fault::Invalid); }
     let v = stp::winner(s.bridge, &s.ports)?;
     let mut ports = Vec::new();
@@ -135,7 +139,7 @@ fn collect(s: &State, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
         if number == 0 || number >= 4096 || p.id <= previous || p.cost == 0 {
             return Err(Fault::Invalid);
         }
-        if used[number] || !consistent(s, v, p, g) || !timers::allowed(s.now, now, g.due, advance) {
+        if used[number] || !consistent(s, v, p, g, shared) || !timers::allowed(s.now, now, g.due, advance) {
             return Err(Fault::Invalid);
         }
         used[number] = true;
@@ -143,7 +147,7 @@ fn collect(s: &State, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
         if p.id == ingress {
             found = true;
             let Some(b) = wire else { return Err(Fault::Invalid); };
-            if b.flags == 14 {
+            if b.flags == 14 || (shared && b.flags == 12) {
                 if add_cost(b.cost, p.cost).is_none() { return Err(Fault::Overflow); }
                 accepted = match p.best {
                     None => true,
@@ -158,7 +162,15 @@ fn collect(s: &State, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
     Ok((ports, accepted))
 }
 
-fn apply(s: &State, event: Event<'_>) -> Result<(State, Actions), Fault>
+// A silent LAN cannot advance to Learning on a local timeout alone.
+// Re-arm the first wait until a neighbor speaks. An echo is itself evidence.
+pub fn defer(phase: u8, observed: bool, matched: bool, now: u64, due: u64) -> bool
+    ensures { result ≡ specs.defer phase observed matched now due }
+{
+    phase == 2 && !observed && !matched && now >= due
+}
+
+fn apply(s: &State, shared: bool, event: Event<'_>) -> Result<(State, Actions), Fault>
     ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
 {
     let (now, start, advance, ingress, wire) = match event {
@@ -166,16 +178,18 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Actions), Fault>
         Event::Advance(t) => (t, false, true, 0, None),
         Event::Receive(t, id, bytes) => {
             let Some(b) = rstbpdu::decode(bytes) else { return Err(Fault::Invalid); };
-            if !profile(b) || (b.flags != 14 && b.flags != 120) { return Err(Fault::Invalid); }
+            if !profile(b) || (b.flags != 14 && b.flags != 120 && b.flags != 68 && !(shared && b.flags == 12)) { return Err(Fault::Invalid); }
             (t, false, false, id, Some(b))
         }
     };
     if s.started == start || (!s.started && s.now != 0) || now < s.now {
         return Err(Fault::Invalid);
     }
-    let (ports, accepted) = collect(s, now, advance, ingress, wire)?;
+    let (ports, accepted) = collect(s, shared, now, advance, ingress, wire)?;
     let v = stp::winner(s.bridge, &ports)?;
-    let sync = accepted && v.local == ingress;
+    let sync = !shared && accepted && v.local == ingress;
+    let old = if shared { stp::winner(s.bridge, &s.ports)? } else { v };
+    let changed = shared && (v.root != old.root || v.cost != old.cost || v.local != old.local);
     let mut gates = Vec::new();
     let mut roles = Vec::new();
     let mut send = Vec::new();
@@ -184,13 +198,28 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Actions), Fault>
         let p = ports[i];
         let ours = proposal(s.bridge, v, p.id);
         let r = role(v.local, ours, p.best);
-        let matched = agrees(ours, ingress, wire);
-        let Some(g) = transition(s.gates[i], r, sync, matched, now)
+        let matched = !shared && agrees(ours, ingress, wire);
+        let prior = s.gates[i];
+        // After synchronization only a matching reply can authorize
+        // this Designated port. Even a newly delivered Proposal may
+        // have been queued before the change of root.
+        let observed = (shared || v.local == 0) && p.best.is_some();
+        let reset = changed || defer(prior.phase, observed, matched, now, prior.due);
+        let Some(g) = transition(if reset { stopped(1) } else { prior }, r, sync, matched, now)
             else { return Err(Fault::Overflow); };
         gates.push(g);
         roles.push(r);
-        if r == 2 && (start || sync) {
-            send.push(Transmission { port: p.id, payload: rstbpdu::encode(ours) });
+        // An Alternate has already discarded. Confirm this exact
+        // Proposal without claiming Learning or Forwarding.
+        if !shared && accepted && p.id == ingress && r == 0 {
+            let Some(mut reply) = wire else { return Err(Fault::Invalid); };
+            reply.flags = 68;
+            send.push(Transmission { port: ingress, payload: rstbpdu::encode(reply) });
+        }
+        if r == 2 && (start || sync || changed) {
+            let mut tx = ours;
+            if shared { tx.flags = 12; }
+            send.push(Transmission { port: p.id, payload: rstbpdu::encode(tx) });
         }
     }
     // Commit all port changes atomically before the caller can route an
@@ -208,7 +237,16 @@ pub fn step(state: State, event: Event<'_>) -> (State, Result<Actions, Fault>)
     ensures { state.now ≤ result.0.now }
     ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
 {
-    match apply(&state, event) {
+    step_on(state, event, false)
+}
+
+/// Keep the selected medium fixed for the lifetime of the cold snapshot.
+/// The shared LAN uses one port per bridge and always takes the slow path.
+pub fn step_on(state: State, event: Event<'_>, shared: bool) -> (State, Result<Actions, Fault>)
+    ensures { state.now ≤ result.0.now }
+    ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
+{
+    match apply(&state, shared, event) {
         Err(e) => (state, Err(e)),
         Ok((next, output)) => (next, Ok(output)),
     }

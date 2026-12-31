@@ -64,6 +64,22 @@ func TestLiveWire(t *testing.T) {
 		be.Uint64(next.data[109:]) != 1 || !slices.Equal(next.data[117:], tx[0].data[:]) {
 		t.Fatalf("invalid receive envelope %+v: %v", next, err)
 	}
+	// Candidate flags are at offset 18 + 5 + 4. A heartbeat can
+	// appear on the wire but never in the retained Designated vector.
+	for _, flags := range []byte{0x80, 8, 0x78, 0x1e} {
+		bad := slices.Clone(raw)
+		bad[27] = flags
+		if _, _, err := parseLive(b, 5, bad); err == nil {
+			t.Fatalf("accepted candidate flags %02x", flags)
+		}
+	}
+	for _, flags := range []byte{0x80, 24, 56} {
+		bad := slices.Clone(raw)
+		bad[100] = flags
+		if _, _, err := parseLive(b, 5, bad); err == nil {
+			t.Fatalf("accepted TX flags %02x", flags)
+		}
+	}
 	for n := range len(raw) {
 		if _, _, err := parseLive(b, 5, raw[:n]); err == nil {
 			t.Fatalf("accepted length %d", n)

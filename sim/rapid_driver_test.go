@@ -177,6 +177,11 @@ func TestRapidDriver(t *testing.T) {
 
 	t.Run("fallback", func(t *testing.T) {
 		b, _ := apply(t, root, event{kind: start})
+		// A real peer must be observed before entering Learning.
+		peer := offer
+		be.PutUint64(peer[5:], pair.id)
+		be.PutUint64(peer[17:], pair.id)
+		b, _ = apply(t, b, event{receive, 1, p, peer[:]})
 		// Process an expiring deadline before a same-tick arrival. A
 		// matching echo can still complete the exchange while Learning.
 		reply := ack(offer)

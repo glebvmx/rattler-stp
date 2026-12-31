@@ -65,7 +65,14 @@ func (d *driver) liveStep(b liveBridge, e event, epoch uint64) (liveBridge, []ra
 
 // Check the wire profile while preserving all flag bits for the protocol.
 func liveProfile(f []byte) bool {
-	return liveFields(f) && be.Uint32(f) == 0x00000202
+	if !liveFields(f) || be.Uint32(f) != 0x00000202 {
+		return false
+	}
+	switch f[4] &^ 1 {
+	case 4, 8, 12, 14, 24, 28, 56, 60, 120:
+		return true
+	}
+	return false
 }
 
 func liveFields(f []byte) bool {
@@ -109,7 +116,7 @@ func parseLiveOutput(b liveBridge, tick uint64, raw []byte, migrationDue uint64,
 		}
 		p.present = raw[4] == 1
 		copy(p.best[:], raw[5:40])
-		if p.present && !liveProfile(raw[5:41]) || !p.present && p.best != (bpdu{}) {
+		if p.present && (!liveProfile(raw[5:41]) || p.best[4]&12 != 12) || !p.present && p.best != (bpdu{}) {
 			return b, nil, fmt.Errorf("invalid retained RST BPDU on %04x", p.id)
 		}
 		g := portGate{phase: raw[41], since: be.Uint64(raw[42:]), due: be.Uint64(raw[50:]), learn: raw[58] == 1, forward: raw[59] == 1}
@@ -175,6 +182,13 @@ func parseLiveOutput(b liveBridge, tick uint64, raw []byte, migrationDue uint64,
 		}
 		if j == n || next.gates[j].phase == disabled || !validTX(j, raw[2:38]) {
 			return b, nil, errors.New("invalid timed RSTP transmission")
+		}
+		if raw[4] == 2 {
+			flags := raw[6]
+			g := next.gates[j]
+			if (flags&16 != 0) != g.learn || (flags&32 != 0) != g.forward {
+				return b, nil, errors.New("timed RSTP flags disagree with gate")
+			}
 		}
 		j++
 		copy(tx[i].data[:], raw[2:38])

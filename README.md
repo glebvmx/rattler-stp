@@ -2,7 +2,11 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
-**v0.10.0** adds [conditional proofs for a single link failure](#one-failed-tree-link).
+**v0.10.3** keeps silent cold ports from learning or forwarding, adds
+a [shared LAN experiment](DESIGN.md#rapid-spanning-tree) and checks flag
+and timer boundaries with [independent Go expectations](sim/audit_test.go).
+
+v0.10.0 added [conditional proofs for a single link failure](#one-failed-tree-link).
 Classic STP remains the default.
 
 Which of two equal-cost links should a bridge use to reach the root? In the
@@ -53,7 +57,7 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use the matching v0.10.0 driver for all modes.
+Use the matching v0.10.3 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget
@@ -118,6 +122,7 @@ See how two bridges open their link before the first Forward Delay expires.
 
 ```sh
 go run ./sim -mode rstp -case pair -replay 1,0,1
+go run ./sim -mode rstp -case triangle -replay 3,2,3,0,5,1,1,4,4,4,stall
 go run ./sim -mode rstp -case triangle
 go run ./sim -mode rstp -random 1000 -seed 1
 ```
@@ -127,6 +132,8 @@ with an Agreement. The Designated port checks the echoed priority fields
 and starts forwarding. The simulator checks the tree links before advancing
 time. It then tests the delayed path for ports without an Agreement.
 Named cases print the final roles and a replayable sequence of channel IDs.
+End the sequence with `stall` to freeze the remaining queues and advance
+each bridge at ticks 3840 and 7680. Use `-replay stall` to withhold all frames.
 
 Use this mode only for a fresh, homogeneous network of reliable point-to-point
 links. Switching modes requires a new run. Automatic STP migration, periodic

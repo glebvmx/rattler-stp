@@ -10,8 +10,8 @@ conformance or general convergence.
 
 The stand uses control A. It checks the contracts, theorem and typing files
 of fourteen libraries and the theorem and verdict of the program against
-[44 digests](ci/proofs.sha256). The first 39 library digests match the
-[migration release](https://github.com/glebvmx/rattler-stp/blob/v0.9.0/ci/proofs.sha256).
+[44 digests](ci/proofs.sha256). The manifest includes the
+cold gate predicate and the updated driver for v0.10.3.
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -205,6 +205,27 @@ persistent loss.
 Regressions cover a second cut late in the TC window, a stable depth-17
 chain and the loss of forwarding at the depth-18 expiry boundary.
 
+## Audit regressions
+
+[TestAudit](sim/audit_test.go) compares the driver to independent Go
+expectations for a single-port timed trace, refresh at expiry, port
+selection in both arrival orders, a near-limit clock and shared gates.
+The timed trace compares each transition, transmitted bytes and clocks.
+The silent-link test withholds every initial frame across three deadlines
+and checks recovery after delivery. The `silent-timeout` lemma proves
+the local deferral predicate when the wait expires without an observation
+or matching echo. A second test pauses a partially synchronized
+triangle for two deadlines and checks recovery after draining the queues.
+The shared LAN test delivers each bridge's Designated information to both
+peers and checks the two delay intervals. A second attachment to that
+segment must be rejected at Start.
+
+The migration tests reject duplicate classic port numbers and check a
+late Agreement after the Learning advertisement. The wire tests mutate
+retained and emitted flags separately. Replay checks determinism.
+These independent traces cover selected inputs, not every transition
+of a second protocol implementation.
+
 ## Rapid Spanning Tree
 
 ### Machine-checked properties
@@ -225,7 +246,7 @@ in the contracts of the [Rattler port functions](rapid/src/lib.rt).
 * For a Designated port to enter Forwarding from a closed gate without
   a match, it must finish its Learning interval. For an earlier opening
   with an input frame outside synchronization, `early-echo` requires
-  the correct ingress, flag byte 120 and equal priority fields.
+  the correct ingress, flag byte 120 or 68 and equal priority fields.
   `echo` identifies those four fields individually.
 * The `step` postconditions preserve monotone time and the original state
   on error. The classic winner scan and checked cost addition are reused.
@@ -241,13 +262,16 @@ be transferred to repeated proposals and agreements.
 For each fixture the [Go search](sim/rapid_network.go) starts all bridges,
 then chooses any pending FIFO head at tick zero. Keys contain bridge
 records, roles, gates, controls, and complete ordered frames. Counts cover
-only that delivery graph. Exhausting the state budget is an error.
+only that delivery graph. A separate probe copies each of the 637 states
+with pending deliveries, freezes the queues and checks the forwarding graph
+after advancing each bridge at ticks 3840 and 7680. A failure prints a
+replay sequence ending in `stall` to preserve that pause. Exhausting the state budget is an error.
 
 | RSTP fixture | States | Transitions | Drained states | Maximum BFS depth |
 |---|---:|---:|---:|---:|
 | Pair | 5 | 5 | 1 | 3 |
-| Crossed parallel | 43 | 83 | 2 | 7 |
-| Triangle | 545 | 1539 | 5 | 14 |
+| Crossed parallel | 46 | 88 | 2 | 7 |
+| Triangle | 594 | 1658 | 5 | 15 |
 
 Every explored step checks the forwarding graph for cycles, counting a
 link only when both ends forward. Each drained state must agree with the
@@ -264,7 +288,7 @@ headers and lengths, classic isolation, repeated synchronization, mismatched
 echoes, ties, Backup, fallback, deadline ordering and overflow. The
 [network tests](sim/rapid_network_test.go) repeat each transition with
 the same input and compare snapshots and ordered transmissions. Seeds
-1–1000 with PCG(seed, 7) exercised 215,698 deliveries before replay.
+1–1000 with PCG(seed, 7) exercised 225,142 deliveries before replay.
 
 ## Conditional static convergence
 
@@ -571,7 +595,8 @@ to the verdict and rejects nonempty axiom reports. Each deliberately false
 [consumer](tests) must fail at its own postcondition. A parse error, missing
 dependency or compiler crash fails the run. Only then does the integration
 suite run. The output directory contains a proof digest manifest, logs and a
-receipt for that commit. Retain the original outputs. Reuse a matching
+receipt for that commit. Set `STP_REQUIRE_CACHE=1` to require the
+pinned positive targets to be up to date when validating an existing build. Retain the original outputs. Reuse a matching
 receipt after checking the evidence instead of regenerating a released build.
 
 The hosted [workflow](.github/workflows/ci.yml) checks the PR head or main push
