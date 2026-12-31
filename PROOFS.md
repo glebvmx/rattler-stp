@@ -609,3 +609,27 @@ the [external consumer](ci/consumer.sh) to import the exact source archive
 by SHA-256 and run a verified client. The same script runs the archived Go
 simulator against the pinned stand driver, exercises the rapid handshake
 and replays the mixed JSON plan.
+
+## Per-event comparison
+
+The [Go timed reference](sim/live_reference.go) elects a root by comparing
+five-element integer keys, advances local deadlines and gates, and builds
+wire bytes independently of the driver codec. The [migration reference](sim/mixed_reference.go)
+translates Configuration frames and models per-port hold, probes, pending
+proposals, edge and guard policy. Both use the Go snapshot types.
+
+Every event submitted by the timed RSTP and migration network schedulers is
+checked before delivery of its outputs. A mismatch reports the first event,
+clock, ingress, epoch, input payload, expected and actual snapshots, errors
+and ordered transmissions. Driver replay still checks determinism. Use the
+reported case or seed to repeat the prefix. The comparison includes every
+port's retained BPDU, role, learning and forwarding state, flush request,
+generation and deadlines.
+
+The reference domain starts at a clean initial bridge and follows successful
+events. Selected rejected input traces also compare errors. The wire driver
+returns only a fault code on errors. The rollback contract remains separate
+from the Go wrapper returning the input snapshot. This comparison does not
+cover arbitrary forged snapshots, other driver kinds or IEEE conformance.
+Run the portable TestReferenceTrace and the isolated TestAudit, TestLiveDriver,
+TestMixedDriver, TestLiveNetworks and TestMixedNetworks tests.

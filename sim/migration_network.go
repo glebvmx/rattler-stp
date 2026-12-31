@@ -83,7 +83,7 @@ func (s *mixedChain) observe(i int, b mixedBridge) error {
 
 func (s *mixedChain) step(d *driver, i int, e event, epoch uint64) ([]mixedAction, error) {
 	old := mixedBridge{liveBridge: s.nodes[i], modes: s.modes[i]}
-	b, tx, err := d.mixedStep(old, e, epoch)
+	b, tx, err := differentialMixed(d, old, e, epoch)
 	if err != nil {
 		return nil, fmt.Errorf("bridge %016x port %04x tick %d: %w", old.id, e.ingress, e.now, err)
 	}

@@ -209,13 +209,13 @@ func TestAudit(t *testing.T) {
 	t.Run("clockLimit", func(t *testing.T) {
 		const now = uint64(math.MaxUint64 - 1024)
 		b := liveBridge{rapidBridge: rapidBridge{bridge: bridge{id: 2, ports: []port{{id: p, cost: 1}}}}}
-		b, _, err := d.liveStep(b, event{kind: start, now: now}, 0)
+		b, _, err := differentialStep(d, b, event{kind: start, now: now}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		f := auditFrame(1, 0, 1, p, 5119, 14)
 		e := event{receive, now, p, f[:]}
-		next, _, err := d.liveStep(b, e, 0)
+		next, _, err := differentialStep(d, b, e, 0)
 		if err != nil || next.clocks[0].expires != now+1 || next.clocks[0].tcUntil != math.MaxUint64 {
 			t.Fatalf("clock %+v %v", next, err)
 		}
@@ -241,7 +241,7 @@ func TestAudit(t *testing.T) {
 			default:
 				continue
 			}
-			next, tx, err := d.liveStep(b, e, 0)
+			next, tx, err := differentialStep(d, b, e, 0)
 			if err != nil {
 				t.Fatalf("tick %d: %v", tick, err)
 			}
@@ -285,12 +285,12 @@ func TestAudit(t *testing.T) {
 				ids := [2]uint16{p, q}
 				frames := [2][36]byte{auditFrame(1, 0, tc.sender, tc.other, 0, 14), auditFrame(1, 0, 1, p, 0, 14)}
 				b := liveBridge{rapidBridge: rapidBridge{bridge: bridge{id: 5, ports: []port{{id: p, cost: tc.left}, {id: q, cost: tc.right}}}}}
-				b, _, err := d.liveStep(b, event{kind: start}, 0)
+				b, _, err := differentialStep(d, b, event{kind: start}, 0)
 				if err != nil {
 					t.Fatal(err)
 				}
 				for k, i := range []int{first, 1 - first} {
-					b, _, err = d.liveStep(b, event{receive, uint64(k + 1), ids[i], frames[i][:]}, 0)
+					b, _, err = differentialStep(d, b, event{receive, uint64(k + 1), ids[i], frames[i][:]}, 0)
 					win := tc.winner
 					if k == 0 {
 						win = i
@@ -299,7 +299,7 @@ func TestAudit(t *testing.T) {
 						t.Fatalf("case %+v order %d step %d: %+v %v", tc, first, k, b, err)
 					}
 				}
-				b, _, err = d.liveStep(b, event{disable, 3, ids[tc.winner], nil}, 0)
+				b, _, err = differentialStep(d, b, event{disable, 3, ids[tc.winner], nil}, 0)
 				if err != nil || b.parent != ids[1-tc.winner] || b.gates[tc.winner].phase != disabled || b.gates[1-tc.winner].forward {
 					t.Fatalf("disable %+v: %+v %v", tc, b, err)
 				}
@@ -322,7 +322,7 @@ func TestAudit(t *testing.T) {
 			{event{kind: advance, now: 9}, 8, invalid}, {event{kind: advance, now: 8}, 0, nil},
 			{event{receive, 9, p, f[:]}, 13, nil},
 		} {
-			next, tx, err := d.liveStep(b, tc.e, 0)
+			next, tx, err := differentialStep(d, b, tc.e, 0)
 			if err != nil && tc.wantErr == nil {
 				t.Fatalf("tick %d: %v", tc.e.now, err)
 			}
