@@ -121,6 +121,9 @@ fn consistent(s: &State, v: Vector, p: Port, g: Gate, shared: bool) -> bool {
 fn collect(s: &State, shared: bool, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
     -> Result<(Vec<Port>, bool), Fault>
 {
+    // The single shared segment has one attachment per bridge. Multiple
+    // attachments can both open before a delayed self-frame selects Backup.
+    if shared && s.ports.len() != 1 { return Err(Fault::Invalid); }
     if s.ports.len() != s.gates.len() || s.ports.len() > 255 { return Err(Fault::Invalid); }
     let v = stp::winner(s.bridge, &s.ports)?;
     let mut ports = Vec::new();
@@ -238,7 +241,7 @@ pub fn step(state: State, event: Event<'_>) -> (State, Result<Actions, Fault>)
 }
 
 /// Keep the selected medium fixed for the lifetime of the cold snapshot.
-/// A shared LAN uses the slow path for all ports, including the Root port.
+/// The shared LAN uses one port per bridge and always takes the slow path.
 pub fn step_on(state: State, event: Event<'_>, shared: bool) -> (State, Result<Actions, Fault>)
     ensures { state.now ≤ result.0.now }
     ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
