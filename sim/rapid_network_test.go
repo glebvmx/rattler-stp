@@ -90,17 +90,36 @@ func TestRapidNetworks(t *testing.T) {
 			t.Fatalf("expected incomplete search with witness, got %v", err)
 		}
 	})
+	t.Run("stall", func(t *testing.T) {
+		for _, prefix := range [][]int{nil, {1}} {
+			s, path, err := simulateRapid(d, pair.g, prefix, nil, true)
+			if err != nil || !slices.Equal(path, prefix) || len(s.queues[0]) == 0 || s.nodes[0].now != 7680 || s.nodes[1].now != 7680 {
+				t.Fatalf("stall %v: %v %v", prefix, path, err)
+			}
+			if err := runRapid(d, "pair", rapidReplay(path, true), 100, 0, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := runRapid(d, "triangle", "3,2,3,0,5,1,1,4,4,4,stall", 100, 0, 1); err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []string{"stall,1", "1,0,1,stall", "0,,stall"} {
+			if runRapid(d, "pair", bad, 100, 0, 1) == nil {
+				t.Fatalf("accepted %s", bad)
+			}
+		}
+	})
 	t.Run("trace", func(t *testing.T) {
-		s, path, err := simulateRapid(d, pair.g, []int{1}, nil)
+		s, path, err := simulateRapid(d, pair.g, []int{1}, nil, false)
 		if err != nil || rapidTrace(path) != "1,0,1" {
 			t.Fatalf("pair trace %v: %v", path, err)
 		}
-		end, again, err := simulateRapid(d, pair.g, path, nil)
+		end, again, err := simulateRapid(d, pair.g, path, nil, false)
 		if err != nil || !slices.Equal(path, again) || end.key() != s.key() {
 			t.Fatalf("trace replay diverged: %v", err)
 		}
 		for _, prefix := range [][]int{{0, 0}, {1, 0, 1, 0}} {
-			if _, _, err := simulateRapid(d, pair.g, prefix, nil); err == nil {
+			if _, _, err := simulateRapid(d, pair.g, prefix, nil, false); err == nil {
 				t.Fatalf("accepted unavailable delivery %v", prefix)
 			}
 		}

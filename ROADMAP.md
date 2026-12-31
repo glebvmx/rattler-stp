@@ -30,7 +30,7 @@ loop freedom under a cut invariant and conditional recovery after two
 Forward Delays. Deriving the invariant and stable roles from protocol
 traces, general convergence and full mixed-version operation remain open.
 
-The [v0.10.2 audit regressions](PROOFS.md#audit-regressions) cover silent
+The [v0.10.3 audit regressions](PROOFS.md#audit-regressions) cover silent
 cold links, a homogeneous shared LAN, learning flags, timer bounds,
 retained vectors, port identity across migration and independent Go traces.
 

@@ -11,7 +11,7 @@ conformance or general convergence.
 The stand uses control A. It checks the contracts, theorem and typing files
 of fourteen libraries and the theorem and verdict of the program against
 [44 digests](ci/proofs.sha256). The manifest includes the
-cold gate predicate and the updated driver for v0.10.2.
+cold gate predicate and the updated driver for v0.10.3.
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -217,7 +217,8 @@ the local deferral predicate when the wait expires without an observation
 or matching echo. A second test pauses a partially synchronized
 triangle for two deadlines and checks recovery after draining the queues.
 The shared LAN test delivers each bridge's Designated information to both
-peers and checks the two delay intervals.
+peers and checks the two delay intervals. A second attachment to that
+segment must be rejected at Start.
 
 The migration tests reject duplicate classic port numbers and check a
 late Agreement after the Learning advertisement. The wire tests mutate
@@ -263,7 +264,8 @@ then chooses any pending FIFO head at tick zero. Keys contain bridge
 records, roles, gates, controls, and complete ordered frames. Counts cover
 only that delivery graph. A separate probe copies each of the 637 states
 with pending deliveries, freezes the queues and checks the forwarding graph
-after advancing each bridge at ticks 3840 and 7680. Exhausting the state budget is an error.
+after advancing each bridge at ticks 3840 and 7680. A failure prints a
+replay sequence ending in `stall` to preserve that pause. Exhausting the state budget is an error.
 
 | RSTP fixture | States | Transitions | Drained states | Maximum BFS depth |
 |---|---:|---:|---:|---:|

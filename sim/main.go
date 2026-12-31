@@ -70,7 +70,7 @@ func run(d *driver, name, replay string, budget, count int, seed uint64) error {
 func main() {
 	mode := flag.String("mode", "static", "static, timed, fsm, topology, faults, rstp, rstp-timed, migration or recovery")
 	name := flag.String("case", "", "pair, parallel, triangle, ring, diamond, redundant, isolated, plus timed root-timeout and backup, topology link-cut, root-loss and tcn-retry, faults drop, duplicate, delay, reorder, restart, partition and mixed, rstp-timed single-link, root-loss, delayed and lost-hellos")
-	replay := flag.String("replay", "", "comma-separated channel IDs, or tick@cN (delivery), tick@tN (timer), tick@dN/tick@uN (link down/up), or JSON trace path in faults mode")
+	replay := flag.String("replay", "", "comma-separated channel IDs (optional final stall in rstp), or tick@cN (delivery), tick@tN (timer), tick@dN/tick@uN (link down/up), or JSON trace path in faults mode")
 	save := flag.String("save", "", "write one fault plan to a new JSON file")
 	budget := flag.Int("budget", 100000, "maximum number of BFS states per topology")
 	count := flag.Int("random", 1000, "number of seeded random graphs or fault plans")

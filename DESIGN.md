@@ -330,7 +330,10 @@ after an observation. Use rstime for link changes and loss of refresh.
 
 For a separate cold experiment on a homogeneous shared LAN, use
 `rapid::step_on(state, event, true)` or driver kind 13 with the kind 9
-envelope. Select the medium once and start with a new snapshot. All ports
+envelope. Each bridge must have exactly one port. A second attachment could
+forward before delayed self-frames identify a Backup. The transition rejects
+other port counts on every event. Select the medium once and start with
+a new snapshot. All ports
 send Designated information (0x0c) instead of Proposals. An incoming
 Proposal contributes priority information but never triggers an Agreement.
 An echo cannot open a gate. Both Root and Designated use the delay path.

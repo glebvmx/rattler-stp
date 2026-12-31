@@ -64,7 +64,7 @@ done
 export STP_DRIVER="$root/bazel-bin/driver/driver"
 export STP_LINUX_GUEST=1
 go test -timeout=20m -count=1 -v ./sim | tee "$out/tests.log"
-for t in silent partial broadcast shared clockLimit learning roles refresh; do
+for t in silent partial sharedPorts broadcast shared clockLimit learning roles refresh; do
     grep -q -- "--- PASS: TestAudit/$t " "$out/tests.log"
 done
 for t in codec configuration local_tie overflow budget networks; do
@@ -80,7 +80,7 @@ done
 for t in codec versions handshake sync stale fallback roles invalid overflow; do
     grep -q -- "--- PASS: TestRapidDriver/$t " "$out/tests.log"
 done
-for t in budget trace campaign; do
+for t in budget trace stall campaign; do
     grep -q -- "--- PASS: TestRapidNetworks/$t " "$out/tests.log"
 done
 for name in pair parallel triangle; do

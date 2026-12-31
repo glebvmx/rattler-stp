@@ -113,6 +113,30 @@ func TestAudit(t *testing.T) {
 		}
 		drain(t, &s, g, 7681)
 	})
+	t.Run("sharedPorts", func(t *testing.T) {
+		// Two attachments to the same LAN could both open after hearing
+		// only the other bridge, while our own frames are still in flight.
+		a := rapidBridge{bridge: bridge{id: 1, ports: []port{{id: p, cost: 7}, {id: q, cost: 7}}}, shared: true}
+		b := rapidBridge{bridge: bridge{id: 2, ports: []port{{id: p, cost: 7}}}, shared: true}
+		_, tx, err := d.rapidStep(b, event{kind: start})
+		if err != nil || len(tx) != 1 || tx[0].data[4] != 12 {
+			t.Fatal(tx, err)
+		}
+		a, out, err := d.rapidStep(a, event{kind: start})
+		if errors.Is(err, invalid) && len(out) == 0 {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range []event{{receive, 0, p, tx[0].data[:]}, {receive, 0, q, tx[0].data[:]}, {advance, 3840, 0, nil}, {advance, 7680, 0, nil}} {
+			a, _, err = d.rapidStep(a, e)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Fatalf("accepted multiple shared attachments at tick %d: forwarding=%t,%t", a.now, a.gates[0].forward, a.gates[1].forward)
+	})
 	t.Run("broadcast", func(t *testing.T) {
 		// One shared segment. Deliver each actual advertisement to every
 		// other endpoint before advancing any bridge clock.
