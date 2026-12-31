@@ -27,7 +27,7 @@ func TestLiveDriver(t *testing.T) {
 	child := liveBridge{rapidBridge: rapidBridge{bridge: examples()[0].g.initial[1]}}
 	apply := func(t *testing.T, b liveBridge, e event, epoch uint64) (liveBridge, []rapidAction) {
 		t.Helper()
-		next, tx, err := d.liveStep(b, e, epoch)
+		next, tx, err := differentialStep(d, b, e, epoch)
 		if err != nil {
 			t.Fatalf("%+v: %v", e, err)
 		}
@@ -35,7 +35,7 @@ func TestLiveDriver(t *testing.T) {
 	}
 	reject := func(t *testing.T, b liveBridge, e event, epoch uint64, want error) {
 		t.Helper()
-		next, tx, err := d.liveStep(b, e, epoch)
+		next, tx, err := differentialStep(d, b, e, epoch)
 		if !errors.Is(err, want) || len(tx) != 0 || !reflect.DeepEqual(b, next) {
 			t.Fatalf("%+v: expected atomic %v, got %+v %v %v", e, want, next, tx, err)
 		}

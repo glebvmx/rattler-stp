@@ -30,7 +30,7 @@ func TestMixedDriver(t *testing.T) {
 	}
 	step := func(t *testing.T, b mixedBridge, e event, epoch uint64) (mixedBridge, []mixedAction) {
 		t.Helper()
-		next, tx, err := d.mixedStep(b, e, epoch)
+		next, tx, err := differentialMixed(d, b, e, epoch)
 		if err != nil {
 			t.Fatalf("event %+v with modes %+v: %v", e, b.modes, err)
 		}
@@ -38,7 +38,7 @@ func TestMixedDriver(t *testing.T) {
 	}
 	reject := func(t *testing.T, b mixedBridge, e event, epoch uint64, want error) {
 		t.Helper()
-		next, tx, err := d.mixedStep(b, e, epoch)
+		next, tx, err := differentialMixed(d, b, e, epoch)
 		if !errors.Is(err, want) || len(tx) != 0 || !reflect.DeepEqual(b, next) {
 			t.Fatalf("%+v: expected atomic %v, got %+v %v %v", e, want, next, tx, err)
 		}

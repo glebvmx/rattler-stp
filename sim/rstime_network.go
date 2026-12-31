@@ -130,7 +130,7 @@ func checkLiveClock(old, b liveBridge, e event) error {
 
 func (s *liveNetwork) apply(d *driver, i int, e event, epoch uint64) ([]rapidAction, error) {
 	old := s.nodes[i]
-	b, tx, err := d.liveStep(old, e, epoch)
+	b, tx, err := differentialStep(d, old, e, epoch)
 	if err != nil {
 		return nil, fmt.Errorf("bridge %016x at %d event %d port %04x: %w", old.id, e.now, e.kind, e.ingress, err)
 	}
