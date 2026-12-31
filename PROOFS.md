@@ -668,8 +668,39 @@ Disabling the port must remove the last source. CLASSIC_PORT_FDB_OK
 requires all four observations and successful [replay](DESIGN.md#classic-port-and-fdb-observations).
 TestClassicShadow also checks both exact Forward Delay boundaries and
 rejects altered phases, MACs, timestamps, FDB entries and truncated traces.
-These samples do not measure precise kernel transition times, packet
-delivery to a second port, FDB ageing or RSTP flush behaviour.
+
+**Two ports.** The [guest](guest/pair_linux.go) adds a second veth pair,
+then brings up both ports with distinct addresses. Every unicast probe
+has a unique payload. The fixture captures ingress on the corresponding
+tap and checks the full frame at the far peer, allowing 500 ms for a match.
+It checks suppression in Listening and Learning, unknown unicast flooding,
+both known paths and filtering on the same port.
+
+The fixture sets the Linux bridge ageing time to 15 seconds before
+learning the two test addresses, during the classic TC window. It checks
+the configured value, reads brforward, refreshes only the second source,
+and uses the iproute2 `bridge` utility to confirm the first binding
+disappears from the Netlink dump. The next packet must reach the peer.
+The absence of an entry in brforward alone is insufficient. In a control
+run without the explicit ageing setting on 6.12.122+deb13-amd64, brforward
+omitted the entry at 51 seconds while Netlink still listed it at 62 seconds.
+The test does not establish the same latency under default settings.
+TestPairShadow exercises the model's exact 15 and 300 second boundaries.
+
+**Selective flush.** Captured Proposal and Agreement frames establish
+two learning ports in the rapid replay. The guest sees two data sources.
+A control BPDU without TC must preserve both bindings. The same vector
+with TC triggers a port-specific Linux flush in the isolated guest
+fixture. The upstream source must survive and the downstream one must
+disappear, then return on relearning. The driver and independent Go
+transition must agree on each flush prediction. This compares the
+predicted effect with a real Linux FDB on a fixed topology. The kernel
+still runs classic STP and the fixture supplies the TC handler.
+
+The stand requires TWO_PORT_AGEING_OK and RSTP_FLUSH_OK after replay.
+Extract the traces with `sed -n 's/^PAIR //p' stand.log > pair.txt`
+and `sed -n 's/^FLUSH //p' stand.log > flush.txt`. See the
+[record formats](DESIGN.md#two-port-forwarding-and-ageing).
 
 On the isolated stand with the pinned STP_DRIVER, run
 `go test -tags extended -run '^TestExtended$' -count=1 -timeout=75m -parallel=4 -v ./sim`.

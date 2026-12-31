@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //go:build linux && amd64
 
-// PID 1 in a disposable, NIC-less guest. The only traffic is local to a veth.
+// PID 1 in a disposable, NIC-less guest. All traffic stays on local veth pairs.
 package main
 
 import (
@@ -65,6 +65,7 @@ func inject(fd, index int, p []byte) {
 	copy(frame[6:], p[19:25]) // use the sender bridge MAC on the wire
 	copy(frame[12:], llc)
 	copy(frame[17:], p)
+	frame[13] = byte(len(p) + 3)
 	check(syscall.Sendto(fd, frame, 0, &syscall.SockaddrLinklayer{
 		Ifindex: index, Protocol: ethAll, Halen: 6, Addr: [8]byte{1, 0x80, 0xc2},
 	}))
@@ -93,8 +94,7 @@ func capture(fd int) []byte {
 	panic("Linux bridge did not advertise itself as root")
 }
 
-// Listen independently on the bridge end of the veth. The test
-// harness injects on peer0. The observer only receives on tap0.
+// Observe ingress independently on the bridge end of a veth pair.
 type tap int
 
 func (fd tap) Receive() ([]byte, error) {
@@ -159,10 +159,10 @@ func fdbPort(table, mac []byte) (uint16, error) {
 	return port, nil
 }
 
-func openTap() int {
+func openPacket(device string) int {
 	ingress, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, ethAll)
 	check(err)
-	tapIndex, err := strconv.Atoi(read("/sys/class/net/tap0/ifindex"))
+	tapIndex, err := strconv.Atoi(read("/sys/class/net/" + device + "/ifindex"))
 	check(err)
 	check(syscall.Bind(ingress, &syscall.SockaddrLinklayer{Ifindex: tapIndex, Protocol: ethAll}))
 	check(syscall.SetsockoptTimeval(ingress, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Usec: 200000}))
@@ -182,7 +182,7 @@ func observeData(fd, index int) {
 	if read("/sys/class/net/br0/bridge/root_id") != "8000.020000000002" {
 		panic("stale root after restart")
 	}
-	ingress := openTap()
+	ingress := openPacket("tap0")
 	defer syscall.Close(ingress)
 	fmt.Printf("CLASSIC CLASSIC1 %016x 8001/4\n", uint64(localID))
 	sample := func(mac []byte) {
@@ -267,7 +267,7 @@ func experiment() {
 		panic("kernel STP is not active")
 	}
 	fmt.Printf("LINUX_BPDU=%x\n", capture(fd))
-	ingress := openTap()
+	ingress := openPacket("tap0")
 	var buf strings.Builder
 	fmt.Fprintf(&buf, "STP1 %016x 8001/4\n", uint64(localID))
 	trace := observe.TraceRecorder{Clock: observe.StartClock(), W: &buf}
@@ -283,6 +283,7 @@ func experiment() {
 	}
 	check(syscall.Close(ingress))
 	observeData(fd, index)
+	observePair(superior)
 }
 
 func main() {

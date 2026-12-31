@@ -59,7 +59,11 @@ considering authority over forwarding state.
 
 The [shadow runner](DESIGN.md#offline-linux-observation) compares two Linux
 elections from an isolated guest. A [classic replay](DESIGN.md#classic-port-and-fdb-observations)
-also compares four port-state and FDB snapshots on one veth. Two-port
-delivery, dynamic ageing and RSTP flush comparisons remain to be tested.
+also compares four port-state and FDB snapshots on one veth.
+[Two-port replay](DESIGN.md#two-port-forwarding-and-ageing) compares
+delivery, filtering and dynamic MAC ageing on a configured guest bridge.
+[Rapid replay](DESIGN.md#rstp-flush-observations) compares a selective
+TC flush and relearning against the guest fixture. Native Linux RSTP
+and exact kernel cleanup timing remain outside these tests.
 Arbitrary mixed-version topologies, normative clause review and physical
 forwarding authority remain open.
