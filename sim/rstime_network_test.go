@@ -218,3 +218,45 @@ func TestLiveNetworks(t *testing.T) {
 		}
 	})
 }
+
+// Exercise all ordered pairs of link failures and both repair orders.
+// Observe each forest only after allowing stale observations to expire.
+func TestRepeatedCuts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration requires STP_DRIVER")
+	}
+	d, err := openDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := d.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const interval = 32 * helloTicks
+	for first := range 3 {
+		for second := range 3 {
+			if first == second {
+				continue
+			}
+			for _, order := range [][2]int{{first, second}, {second, first}} {
+				s, err := bootLive(d, examples()[2], nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.checkpoint(d, liveInitial); err != nil {
+					t.Fatal(err)
+				}
+				for i, link := range []int{first, second, order[0], order[1]} {
+					if err := s.link(d, link, i < 2); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.checkpoint(d, s.now+interval); err != nil {
+						t.Fatalf("cuts %d %d repair %v step %d: %v", first, second, order, i, err)
+					}
+				}
+			}
+		}
+	}
+}

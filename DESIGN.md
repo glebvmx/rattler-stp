@@ -257,7 +257,7 @@ payload, without Ethernet or LLC headers.
 | 25 | 2 | Sender port ID |
 | 27, 29, 31, 33 | 2 each | Message Age, Max Age, Hello Time, Forward Delay in 1/256 s |
 
-Configuration encoding emits 35 bytes. Decoding requires a final 35, protocol and type zero,
+Configuration encoding emits 35 bytes. Decoding requires at least 35, protocol and type zero,
 a nonzero port number and Message Age below Max Age. Following §9.3.3, receive
 ignores trailing bytes and version. Reserved flag bits are masked. The port
 number check enforces the local profile. Only valid canonical values satisfy

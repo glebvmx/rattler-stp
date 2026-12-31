@@ -47,9 +47,21 @@ func TestShadow(t *testing.T) {
 			t.Fatalf("missing %s in %s", want, prior)
 		}
 	}
-	for _, bad := range []string{"", header, prefix + "2 down 8001", prefix + "0 root 1 1 4", prefix + "1 root 1 2 4", prefix + "2 rx 8001 0 xx", cut + fmt.Sprintf("6 rx 8001 2 %x", offer), header + "1 rx 8001 0 00", header + "1 start", header + "1 root 2 0 0 extra"} {
-		if replayShadow(d, strings.NewReader(bad), observe.Log{W: io.Discard}) == nil {
-			t.Fatalf("accepted %q", bad)
+	for _, tc := range []struct{ input, reason string }{
+		{"", "trace must end"},
+		{header, "trace must end"},
+		{prefix + "2 down 8001", "trace must end"},
+		{prefix + "0 root 1 1 4", "shadow line 4: invalid input"},
+		{prefix + "1 root 1 2 4", "shadow line 4: tick 1 Linux root="},
+		{prefix + "2 rx 8001 0 xx\n3 root 1 1 4", "shadow line 4: encoding/hex:"},
+		{cut + fmt.Sprintf("6 rx 8001 2 %x\n7 root 2 0 0", offer), "shadow line 8: invalid input"},
+		{header + "1 rx 8001 0 00\n2 root 2 0 0", "shadow line 2: invalid input"},
+		{header + "1 start", "shadow line 2: invalid input"},
+		{header + "1 root 2 0 0 extra", "shadow line 2: invalid input"},
+	} {
+		err := replayShadow(d, strings.NewReader(tc.input), observe.Log{W: io.Discard})
+		if err == nil || !strings.HasPrefix(err.Error(), tc.reason) {
+			t.Fatalf("%q: got %v, want %q", tc.input, err, tc.reason)
 		}
 	}
 }
