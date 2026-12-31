@@ -92,7 +92,10 @@ fn wire(modes: &mut [Mode], live: &rstime::State, out: &mut Output) -> Result<()
                 tx.payload[4] = 60 | (tx.payload[4] & 1);
             } else {
                 let mut m = modes[i];
-                m.proposed = tx.payload[4] & 254 == 14;
+                // A Learning advertisement is not a new Proposal. Preserve
+                // a pending one until a role, epoch or profile change clears it.
+                let flags = tx.payload[4] & 254;
+                m.proposed = flags == 14 || (flags == 28 && m.proposed);
                 modes[i] = m;
             }
             send.push(tx);
@@ -125,6 +128,7 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
     let mut gates = Vec::new();
     let mut ports = Vec::new();
     let mut clocks = Vec::new();
+    let mut numbers = [false; 256];
     let mut trip = false;
     let mut ignore = false;
     let mut reclassify = false;
@@ -136,7 +140,11 @@ fn apply(s: &State, event: Event<'_>) -> Result<(State, Output), Fault>
         let mut m = s.modes[i];
         let g = s.live.gates[i];
         let c = s.live.clocks[i];
-        if p.id % 256 == 0 || (m.guard && !m.edge) || (m.edge && (m.classic || p.best.is_some())) ||
+        // Every port must also be unambiguous after downgrade to classic.
+        let number = (p.id % 256) as usize;
+        if number == 0 || number >= 256 || numbers[number] { return Err(Fault::Invalid); }
+        numbers[number] = true;
+        if (m.guard && !m.edge) || (m.edge && (m.classic || p.best.is_some())) ||
             (m.proposed && (m.edge || m.classic || g.phase == 0 || g.phase == 4)) ||
             (m.tripped && (!m.guard || g.phase != 0)) || (!s.live.started && (m.tripped || m.classic)) ||
             (m.until != 0 && (!m.classic || m.until <= s.live.now || m.until - s.live.now > 768)) {

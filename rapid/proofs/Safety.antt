@@ -3,7 +3,7 @@ from RattleGenerated.Prelude use Bool, Option, Some, None, true, false, ℕ, ◌
 from Rattle.bpdu.types use Bpdu
 from Rattle.gate.types use Gate
 from Rattle.gate.specs use stopped, learn, forward
-from Rattle.rapid.specs use role, same, agrees, transition, fast
+from Rattle.rapid.specs use role, same, agrees, transition, fast, defer
 
 pub root-only : (local : ℕ) (ours : Bpdu) (best : Option Bpdu) →
     role local ours best ≡ 1 → ours.port ≡ local
@@ -56,3 +56,6 @@ pub early-echo : (ours b : Bpdu) (ingress : ℕ) (old next : Gate) (now : ℕ) �
     (ours.port ≡ ingress) × (b.flags ≡ 120) × (same ours b ≡ true)
 early-echo ours b ingress old next now step closed open-port early =
     (grind_qf, grind_qf, grind_qf)
+
+pub silent-timeout : (now due : ℕ) → due ≤ now → defer 2 false false now due ≡ true
+silent-timeout now due elapsed = grind_qf

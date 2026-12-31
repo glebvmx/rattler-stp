@@ -238,7 +238,10 @@ fn age(ports: &[Port], v: Vector) -> u16 {
 }
 
 fn flags(role: u8, phase: u8) -> u8 {
-    if role == 2 { return if phase == 4 { 60 } else { 14 }; }
+    if role == 2 {
+        if phase == 4 { return 60; }
+        return if phase == 3 { 28 } else { 14 };
+    }
     if role == 1 {
         if phase == 4 { return 56; }
         return if phase == 3 { 24 } else { 8 };

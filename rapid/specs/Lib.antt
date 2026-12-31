@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
 from RattleGenerated.Prelude use
-    Bool, Option, None, Some, cond, eqb, not, true, false, ℕ, ◌&&◌, ◌||◌
+    Bool, Option, None, Some, cond, eqb, leb, not, true, false, ℕ, ◌&&◌, ◌||◌
 from Rattle.bpdu.types use Bpdu
 from Rattle.stp.specs use designated
 from Rattle.gate.types use Gate
@@ -33,3 +33,7 @@ abbrev pub transition : Gate → ℕ → Bool → Bool → ℕ → Option Gate
 transition old r sync matched now =
     cond (fast r old.phase sync matched) (Some (stopped 4))
         (advance (cond sync (stopped 1) old) true (eqb r 1 || eqb r 2) now 3840)
+
+abbrev pub defer : ℕ → Bool → Bool → ℕ → ℕ → Bool
+defer phase observed matched now due =
+    eqb phase 2 && not observed && not matched && leb due now
