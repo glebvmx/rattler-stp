@@ -257,3 +257,70 @@ func TestMixedDriver(t *testing.T) {
 		reject(t, late, event{receive, late.now, p, initialFrame[:]}, 0, overflow)
 	})
 }
+
+func TestMixedDownstream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration requires STP_DRIVER")
+	}
+	d, err := openDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := d.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	var b mixedBridge
+	b.id = 1
+	if _, _, err := differentialMixed(d, b, event{}, 0); err != nil {
+		t.Fatal(err)
+	}
+	const p = 0x8001
+	b.ports = []port{{id: p, cost: 4}}
+	worse := mixedConfig(bridge{id: 2, ports: b.ports})
+	// Repeat classic Config through both delay boundaries. A silent legacy
+	// peer eventually expires even though this bridge remains Designated.
+	for _, e := range []event{{}, {receive, 1, p, worse[:]}} {
+		b, _, err = differentialMixed(d, b, e, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tick := uint64(512); tick <= 8192; tick += 512 {
+		for b.deadline < tick {
+			b, _, err = differentialMixed(d, b, event{kind: advance, now: b.deadline}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		var tx []mixedAction
+		b, tx, err = differentialMixed(d, b, event{kind: advance, now: tick}, 0)
+		if err != nil || len(tx) != 1 || len(tx[0].data) != 35 || be.Uint32(tx[0].data) != 0 || b.roles[0] != designated {
+			t.Fatalf("classic Hello at %d: %+v %v", tick, tx, err)
+		}
+		if b.deadline == tick+1 {
+			b, _, err = differentialMixed(d, b, event{kind: advance, now: b.deadline}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		b, _, err = differentialMixed(d, b, event{receive, tick + 1, p, worse[:]}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !b.gates[0].forward {
+		t.Fatal("classic downstream never opened")
+	}
+	end := b.clocks[0].expires
+	for b.now < end {
+		b, _, err = differentialMixed(d, b, event{kind: advance, now: b.deadline}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b.gates[0].learn || !b.clocks[0].flush {
+		t.Fatal("silent classic neighbor retained forwarding")
+	}
+}

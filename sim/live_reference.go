@@ -83,7 +83,8 @@ func referenceLive(old liveBridge, e event, epoch uint64, reclassify bool) (live
 	default:
 		return fail(invalid)
 	}
-	b := liveBridge{rapidBridge: rapidBridge{bridge: bridge{id: old.id, ports: slices.Clone(old.ports), roles: make([]byte, n)}, started: true, now: t, gates: make([]portGate, n)}, clocks: make([]livePort, n), helloAt: old.helloAt}
+	b := liveBridge{rapidBridge: rapidBridge{bridge: bridge{id: old.id, ports: make([]port, n), roles: make([]byte, n)}, started: true, now: t, gates: make([]portGate, n)}, clocks: make([]livePort, n), helloAt: old.helloAt}
+	copy(b.ports, old.ports)
 	copy(b.clocks, old.clocks)
 	periodic := !old.started || b.helloAt == t
 	if periodic {

@@ -2,6 +2,8 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
+**v0.11.0** adds an isolated experiment with redundant attachments to a single shared segment and independent Go checks of timed RSTP and migration.
+
 **v0.10.3** keeps silent cold ports from learning or forwarding, adds
 a [shared LAN experiment](DESIGN.md#rapid-spanning-tree) and checks flag
 and timer boundaries with [independent Go expectations](sim/audit_test.go).
@@ -57,7 +59,7 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use the matching v0.10.3 driver for all modes.
+Use the matching v0.11.0 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget

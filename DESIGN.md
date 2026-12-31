@@ -340,6 +340,16 @@ An echo cannot open a gate. Both Root and Designated use the delay path.
 A change of root, cost or root port restarts the waits. This mode does
 not simulate Ethernet contention or mixed port media.
 
+For a distinct experiment with **all ports on exactly one LAN**, use
+`rapid::step_lan` (kind 14, same envelope, at least one port). Choose
+the profile before Start. On the root bridge only the lowest port ID is
+Designated. Other attachments are Backup. Away from the root only the
+selected Root port is eligible, with other attachments Alternate. Every
+eligible port uses the shared delay path. A new root vector restarts both
+delays. Commit all changes together before applying any transmission.
+Do not use this policy for two different segments or switch profiles
+within a run. Kind 13 continues to reject a second attachment.
+
 ### Migration limits
 
 Choose the protocol before starting a run. Switching requires empty queues
