@@ -86,13 +86,19 @@ func TestLinuxBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var records, shadow, classic []string
+	var records, shadow, classic, pair, flush []string
 	for _, line := range strings.Split(string(out), "\n") {
 		if v, ok := strings.CutPrefix(line, "SHADOW "); ok {
 			shadow = append(shadow, v)
 		}
 		if v, ok := strings.CutPrefix(line, "CLASSIC "); ok {
 			classic = append(classic, v)
+		}
+		if v, ok := strings.CutPrefix(line, "PAIR "); ok {
+			pair = append(pair, v)
+		}
+		if v, ok := strings.CutPrefix(line, "FLUSH "); ok {
+			flush = append(flush, v)
 		}
 		if strings.HasPrefix(line, "LINUX_") {
 			records = append(records, line)
@@ -143,5 +149,61 @@ func TestLinuxBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("CLASSIC_PORT_FDB_OK")
+	// Assert coverage independently of the comparison. A missing frame,
+	// missing TC control or truncated post-flush snapshot must fail.
+	verify := func(lines []string, want ...string) {
+		t.Helper()
+		if len(lines) != len(want)+1 {
+			t.Fatalf("incomplete capture %q", lines)
+		}
+		for i, s := range want {
+			_, record, ok := strings.Cut(lines[i+1], " ")
+			if !ok || record != s {
+				t.Fatalf("record %d: %q, want %q", i+1, record, s)
+			}
+		}
+		if err := replayShadow(d, strings.NewReader(strings.Join(lines, "\n")), observe.Log{W: io.Discard}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(pair) == 0 || pair[0] != "CLASSIC2 8000020000000002 8001/4 8002/4" {
+		t.Fatal(pair)
+	}
+	verify(pair,
+		"frame 8001 020000000201 020000000209 false 0",
+		"frame 8001 020000000202 020000000209 false 1",
+		"frame 8001 020000000203 020000000204 true 1",
+		"frame 8002 020000000204 020000000203 true 2",
+		"frame 8001 020000000203 020000000204 true 1",
+		"frame 8001 020000000205 020000000203 false 1",
+		"fdb 020000000203 1",
+		"frame 8002 020000000204 020000000203 true 2",
+		"fdb 020000000203 0",
+		"fdb 020000000204 2",
+		"frame 8001 020000000205 020000000203 true 1",
+	)
+	fmt.Println("TWO_PORT_AGEING_OK")
+	if len(flush) == 0 || flush[0] != "RAPID2 8000020000000002 8001/4 8002/4" {
+		t.Fatal(flush)
+	}
+	upstream := func(flags byte) string {
+		return fmt.Sprintf("rx 8001 0 %x", auditFrame(superior, 0, superior, p, 0, flags))
+	}
+	verify(flush,
+		upstream(14),
+		fmt.Sprintf("rx 8002 0 %x", auditFrame(superior, 4, linux, 0x8002, 256, 120)),
+		"learn 8001 020000000206",
+		"learn 8002 020000000207",
+		upstream(60),
+		"fdb 020000000206 1",
+		"fdb 020000000207 2",
+		upstream(61),
+		"fdb 020000000206 1",
+		"fdb 020000000207 0",
+		"learn 8002 020000000207",
+		"fdb 020000000206 1",
+		"fdb 020000000207 2",
+	)
+	fmt.Println("RSTP_FLUSH_OK")
 	complete = true
 }

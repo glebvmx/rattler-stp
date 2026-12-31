@@ -712,3 +712,41 @@ driver's dynamic table. The classic port number is the low byte of the
 Port ID. Samples never populate that table. Classic records
 are separate from migration because only the classic topology driver
 tracks individual MAC addresses. The two traces have independent clocks.
+
+### Two-port forwarding and ageing
+
+Extract `PAIR` lines without their prefix and replay them with
+`go run ./sim -mode shadow -replay pair.txt`. The header
+`CLASSIC2 bridge port/cost port/cost` uses the same encoding as CLASSIC1.
+Both ports start enabled, with no peer advertisements. This experiment
+handles dynamic unicast addresses on a single untagged LAN per port.
+
+| Record | Meaning |
+|---|---|
+| `tick frame ingress source destination delivered number` | Captured frame, delivery on the opposite peer (true or false) and source FDB port number, zero for absence |
+| `tick fdb mac number` | Read a binding without learning or refreshing it |
+
+The driver handles timers, the two gates and source learning. The
+[Go replay](sim/pair_shadow.go) predicts delivery from that state.
+Both gates must forward. A frame destined for a MAC behind its ingress
+is filtered. All other unicast destinations use the opposite port.
+Both MACs are 12 hex digits. A lookup never refreshes a destination.
+A source refresh moves its expiry, and learning on a new port moves its
+binding. Simultaneous deadlines run before a new frame.
+
+### RSTP flush observations
+
+Extract the `FLUSH` lines and remove that prefix for a separate
+`RAPID2 bridge port/cost port/cost` trace. Use the same replay command.
+This profile combines rapid `rx` events with `tick learn port mac` for a
+captured source and `tick fdb mac number` for an observation. The trace
+must end in an FDB check. Its horizon is 1024 ticks to isolate flushes
+from ordinary ageing. Only learning-enabled ports accept sources.
+The observer keeps a short-lived map of these bindings. A flush
+prediction removes bindings on the affected port, preserving enough
+history to reject a check for an address never seen in this trace.
+
+The Linux exercise uses the guest's own TC handler on a fixed topology.
+The offline replay never controls the kernel. It checks the driver's
+per-port actions against the Go model, then compares their predicted
+effect with the guest FDB.

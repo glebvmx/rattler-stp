@@ -17,10 +17,10 @@ trap 'rm -rf -- "$work"' EXIT
 root=$work/root
 mkdir -p "$root"/{dev,proc,sys,modules,run}
 install -m 600 "$input" "$root/offers"
-go build -trimpath -o "$root/init" "$here/init_linux.go"
+go build -trimpath -o "$root/init" "$here/init_linux.go" "$here/pair_linux.go"
 
-# Resolve only the two installed system executables and their shared objects.
-for exe in ip insmod; do
+# Resolve only the three installed system executables and their shared objects.
+for exe in ip bridge insmod; do
     bin=/usr/sbin/$exe
     install -Dm755 "$bin" "$root/sbin/$exe"
     env -i PATH=/usr/bin:/bin ldd "$bin" >"$work/libs"

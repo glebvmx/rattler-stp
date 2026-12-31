@@ -9,7 +9,7 @@ import (
 	"github.com/glebvmx/rattler-stp/observe"
 )
 
-// The single-port experiment uses the classic topology driver. Unlike the
+// The classic experiments use the classic topology driver. Unlike the
 // migration profile, this driver actually maintains a MAC table.
 type classicShadow struct {
 	b       timedBridge
@@ -28,9 +28,10 @@ func (s *classicShadow) apply(d *driver, out observe.Predictions, e event) error
 		return err
 	}
 	s.b = b
-	g := b.gates[0]
-	if err := out.PredictPort(e.now, b.ports[0].id, b.roles[0], g.phase, g.learn, g.forward); err != nil {
-		return err
+	for i, g := range b.gates {
+		if err := out.PredictPort(e.now, b.ports[i].id, b.roles[i], g.phase, g.learn, g.forward); err != nil {
+			return err
+		}
 	}
 	for _, a := range tx {
 		if err := out.PredictTX(e.now, a.port, a.data[:]); err != nil {
@@ -49,6 +50,9 @@ func (s *classicShadow) record(d *driver, out observe.Predictions, f []string) e
 		if err := s.apply(d, out, event{kind: advance, now: s.b.due}); err != nil {
 			return err
 		}
+	}
+	if len(s.b.ports) == 2 {
+		return s.pair(d, out, t, f)
 	}
 	p := s.b.ports[0].id
 	if !s.pending {
@@ -85,12 +89,7 @@ func (s *classicShadow) record(d *driver, out observe.Predictions, f []string) e
 			return err
 		}
 	}
-	var predicted uint16
-	for _, entry := range s.b.change.entries {
-		if entry.mac == mac {
-			predicted = entry.port & 255 // classic Port ID has eight priority bits
-		}
-	}
+	predicted := s.lookup(mac)
 	phase := s.b.gates[0].phase
 	if phases[state] != phase || port != uint64(predicted) {
 		return fmt.Errorf("tick %d MAC %012x Linux phase=%s FDB=%d, model phase=%s FDB=%d", t, mac, phaseName[phases[state]], port, phaseName[phase], predicted)
