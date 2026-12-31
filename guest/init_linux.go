@@ -135,6 +135,97 @@ func expectRoot(trace observe.TraceRecorder, want uint64, port, cost string) {
 	}
 }
 
+// brforward exposes Linux __fdb_entry records on this amd64 guest.
+// Only look up the probe source. Local and unrelated entries are not evidence.
+func fdbPort(table, mac []byte) (uint16, error) {
+	if len(mac) != 6 || len(table)%16 != 0 {
+		return 0, fmt.Errorf("invalid brforward record size")
+	}
+	var port uint16
+	for len(table) > 0 {
+		entry := table[:16]
+		table = table[16:]
+		if !bytes.Equal(mac, entry[:6]) {
+			continue
+		}
+		if port != 0 || entry[7] != 0 {
+			return 0, fmt.Errorf("ambiguous or local probe MAC %x", mac)
+		}
+		port = uint16(entry[6]) | uint16(entry[12])<<8
+		if port == 0 {
+			return 0, fmt.Errorf("missing FDB port for %x", mac)
+		}
+	}
+	return port, nil
+}
+
+func openTap() int {
+	ingress, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, ethAll)
+	check(err)
+	tapIndex, err := strconv.Atoi(read("/sys/class/net/tap0/ifindex"))
+	check(err)
+	check(syscall.Bind(ingress, &syscall.SockaddrLinklayer{Ifindex: tapIndex, Protocol: ethAll}))
+	check(syscall.SetsockoptTimeval(ingress, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Usec: 200000}))
+	return ingress
+}
+
+// Start a fresh single-port classic run after the migration experiment.
+// Wait well inside each Forward Delay interval, away from kernel timer jitter.
+func observeData(fd, index int) {
+	const state = "/sys/class/net/tap0/brport/state"
+	run("ip", "link", "set", "dev", "tap0", "down")
+	if read(state) != "0" {
+		panic("tap0 still active")
+	}
+	clock := observe.StartClock()
+	run("ip", "link", "set", "dev", "tap0", "up")
+	if read("/sys/class/net/br0/bridge/root_id") != "8000.020000000002" {
+		panic("stale root after restart")
+	}
+	ingress := openTap()
+	defer syscall.Close(ingress)
+	fmt.Printf("CLASSIC CLASSIC1 %016x 8001/4\n", uint64(localID))
+	sample := func(mac []byte) {
+		table, err := os.ReadFile("/sys/class/net/br0/brforward")
+		check(err)
+		port, err := fdbPort(table, mac)
+		check(err)
+		fmt.Printf("CLASSIC %d sample %s %x %d\n", clock.Ticks(), read(state), mac, port)
+	}
+	probe := func(sec uint64, suffix byte) []byte {
+		for clock.Ticks() < sec*256 {
+			time.Sleep(50 * time.Millisecond)
+		}
+		frame := make([]byte, 60)
+		copy(frame, []byte{255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 1, suffix, 0x88, 0xb5})
+		check(syscall.Sendto(fd, frame, 0, &syscall.SockaddrLinklayer{Ifindex: index, Protocol: ethAll, Halen: 6, Addr: [8]byte{255, 255, 255, 255, 255, 255}}))
+		var buf [2048]byte
+		end := time.Now().Add(2 * time.Second)
+		for time.Now().Before(end) {
+			n, from, err := syscall.Recvfrom(ingress, buf[:], 0)
+			if err == syscall.EINTR || err == syscall.EAGAIN {
+				continue
+			}
+			check(err)
+			addr, ok := from.(*syscall.SockaddrLinklayer)
+			if ok && addr.Pkttype != syscall.PACKET_OUTGOING && bytes.Equal(buf[:n], frame) {
+				mac := buf[6:12]
+				fmt.Printf("CLASSIC %d source %x\n", clock.Ticks(), mac)
+				time.Sleep(100 * time.Millisecond)
+				sample(mac)
+				return mac
+			}
+		}
+		panic("missing probe on tap0")
+	}
+	probe(2, 1)
+	probe(17, 2)
+	last := probe(32, 3)
+	run("ip", "link", "set", "dev", "tap0", "down")
+	fmt.Printf("CLASSIC %d down\n", clock.Ticks())
+	sample(last)
+}
+
 func experiment() {
 	lines := strings.Fields(read("/offers"))
 	if len(lines) != 2 {
@@ -176,13 +267,7 @@ func experiment() {
 		panic("kernel STP is not active")
 	}
 	fmt.Printf("LINUX_BPDU=%x\n", capture(fd))
-	ingress, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, ethAll)
-	check(err)
-	defer syscall.Close(ingress)
-	tapIndex, err := strconv.Atoi(read("/sys/class/net/tap0/ifindex"))
-	check(err)
-	check(syscall.Bind(ingress, &syscall.SockaddrLinklayer{Ifindex: tapIndex, Protocol: ethAll}))
-	check(syscall.SetsockoptTimeval(ingress, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Usec: 200000}))
+	ingress := openTap()
 	var buf strings.Builder
 	fmt.Fprintf(&buf, "STP1 %016x 8001/4\n", uint64(localID))
 	trace := observe.TraceRecorder{Clock: observe.StartClock(), W: &buf}
@@ -196,6 +281,8 @@ func experiment() {
 	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
 		fmt.Println("SHADOW", line)
 	}
+	check(syscall.Close(ingress))
+	observeData(fd, index)
 }
 
 func main() {

@@ -65,3 +65,58 @@ func TestShadow(t *testing.T) {
 		}
 	}
 }
+
+func TestClassicShadow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration requires STP_DRIVER")
+	}
+	d, err := openDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := d.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const trace = `CLASSIC1 8000020000000002 8001/4
+3839 source 020000000101
+3839 sample 1 020000000101 0
+3840 source 020000000102
+3840 sample 2 020000000102 1
+7680 source 020000000103
+7681 sample 3 020000000103 1
+7682 down
+7683 sample 0 020000000103 0
+`
+	run := func(s string) error { return replayShadow(d, strings.NewReader(s), observe.Log{W: io.Discard}) }
+	if err := run(trace); err != nil {
+		t.Fatal(err)
+	}
+	// Classic port priority occupies the high byte. Reusing the RSTP
+	// mask here would compare the observed port 1 with 1025.
+	priority := strings.Replace(trace, "8001/4", "8401/4", 1)
+	if err := run(priority); err != nil {
+		t.Fatal(err)
+	}
+	wrong := strings.Replace(priority, "020000000102 1", "020000000102 1025", 1)
+	if err := run(wrong); err == nil || !strings.Contains(err.Error(), "model phase=learning FDB=1") {
+		t.Fatalf("wrong classic port number: %v", err)
+	}
+	for _, tc := range []struct{ from, to, reason string }{
+		{"8001/4", "8001/4 8002/4", "shadow line 1"},
+		{"3839 sample", "3838 sample", "shadow line 3"},
+		{"sample 1", "sample 2", "shadow line 3: tick 3839"},
+		{"sample 2", "sample 5", "shadow line 5"},
+		{"sample 2 020000000102 1", "sample 2 020000000102 0", "shadow line 5: tick 3840"},
+		{"sample 3 020000000103", "sample 3 020000000102", "shadow line 7"},
+		{"7682 down", "7682 up", "shadow line 8"},
+		{"sample 0 020000000103 0", "sample 0 020000000103 1", "shadow line 9: tick 7683"},
+		{"7683 sample 0 020000000103 0\n", "", "classic trace must end"},
+	} {
+		err := run(strings.Replace(trace, tc.from, tc.to, 1))
+		if err == nil || !strings.HasPrefix(err.Error(), tc.reason) {
+			t.Fatalf("%s -> %s: %v", tc.from, tc.to, err)
+		}
+	}
+}

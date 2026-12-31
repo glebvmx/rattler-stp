@@ -86,10 +86,13 @@ func TestLinuxBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var records, shadow []string
+	var records, shadow, classic []string
 	for _, line := range strings.Split(string(out), "\n") {
 		if v, ok := strings.CutPrefix(line, "SHADOW "); ok {
 			shadow = append(shadow, v)
+		}
+		if v, ok := strings.CutPrefix(line, "CLASSIC "); ok {
+			classic = append(classic, v)
 		}
 		if strings.HasPrefix(line, "LINUX_") {
 			records = append(records, line)
@@ -123,5 +126,22 @@ func TestLinuxBridge(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("SHADOW_STP_OK")
+	if len(classic) != 9 || classic[0] != "CLASSIC1 8000020000000002 8001/4" {
+		t.Fatal(classic)
+	}
+	for i, want := range []string{
+		" source 020000000101", " sample 1 020000000101 0",
+		" source 020000000102", " sample 2 020000000102 1",
+		" source 020000000103", " sample 3 020000000103 1",
+		" down", " sample 0 020000000103 0",
+	} {
+		if !strings.HasSuffix(classic[i+1], want) {
+			t.Fatalf("observation %d: %q, want suffix %q", i+1, classic[i+1], want)
+		}
+	}
+	if err := replayShadow(d, strings.NewReader(strings.Join(classic, "\n")), observe.Log{W: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("CLASSIC_PORT_FDB_OK")
 	complete = true
 }

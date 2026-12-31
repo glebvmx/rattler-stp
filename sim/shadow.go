@@ -18,6 +18,7 @@ import (
 // an input, and no port or FDB operation is sent back to Linux.
 func replayShadow(d *driver, in io.Reader, out observe.Predictions) error {
 	var b mixedBridge
+	var classic *classicShadow
 	line, steps := 0, 0
 	checked := false
 	apply := func(e event, epoch uint64) error {
@@ -50,7 +51,7 @@ func replayShadow(d *driver, in io.Reader, out observe.Predictions) error {
 	}
 	record := func(f []string) error {
 		if line == 1 {
-			if len(f) < 3 || len(f) > 257 || f[0] != "STP1" {
+			if len(f) < 3 || len(f) > 257 || (f[0] != "STP1" && f[0] != "CLASSIC1") {
 				return invalid
 			}
 			id, err := strconv.ParseUint(f[1], 16, 64)
@@ -73,10 +74,20 @@ func replayShadow(d *driver, in io.Reader, out observe.Predictions) error {
 				}
 				b.ports = append(b.ports, port{id: uint16(p), cost: uint16(cost)})
 			}
+			if f[0] == "CLASSIC1" {
+				if len(b.ports) != 1 {
+					return invalid
+				}
+				classic = &classicShadow{b: newChange(b.bridge)}
+				return classic.apply(d, out, event{kind: start})
+			}
 			return apply(event{kind: start}, 0)
 		}
 		if len(f) < 2 {
 			return invalid
+		}
+		if classic != nil {
+			return classic.record(d, out, f)
 		}
 		t, err := strconv.ParseUint(f[0], 10, 64)
 		if err != nil || t < b.now {
@@ -156,6 +167,12 @@ func replayShadow(d *driver, in io.Reader, out observe.Predictions) error {
 	}
 	if err := scanner.Err(); err != nil {
 		return err
+	}
+	if classic != nil {
+		if classic.pending || classic.mac == 0 {
+			return fmt.Errorf("classic trace must end with a sample")
+		}
+		return nil
 	}
 	if !checked {
 		return fmt.Errorf("trace must end with an election check")
