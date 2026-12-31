@@ -30,7 +30,7 @@ fn agrees(ours: Bpdu, ingress: u16, wire: Option<Bpdu>) -> bool
     ensures { result ≡ specs.agrees ours ingress wire }
 {
     match wire {
-        Some(b) => ours.port == ingress && b.flags == 120 && same(ours, b),
+        Some(b) => ours.port == ingress && (b.flags == 120 || b.flags == 68) && same(ours, b),
         None => false,
     }
 }
@@ -175,7 +175,7 @@ fn apply(s: &State, shared: bool, event: Event<'_>) -> Result<(State, Actions), 
         Event::Advance(t) => (t, false, true, 0, None),
         Event::Receive(t, id, bytes) => {
             let Some(b) = rstbpdu::decode(bytes) else { return Err(Fault::Invalid); };
-            if !profile(b) || (b.flags != 14 && b.flags != 120 && !(shared && b.flags == 12)) { return Err(Fault::Invalid); }
+            if !profile(b) || (b.flags != 14 && b.flags != 120 && b.flags != 68 && !(shared && b.flags == 12)) { return Err(Fault::Invalid); }
             (t, false, false, id, Some(b))
         }
     };
@@ -197,11 +197,22 @@ fn apply(s: &State, shared: bool, event: Event<'_>) -> Result<(State, Actions), 
         let r = role(v.local, ours, p.best);
         let matched = !shared && agrees(ours, ingress, wire);
         let prior = s.gates[i];
-        let reset = changed || defer(prior.phase, p.best.is_some(), matched, now, prior.due);
+        // After synchronization only a matching reply can authorize
+        // this Designated port. Even a newly delivered Proposal may
+        // have been queued before the change of root.
+        let observed = (shared || v.local == 0) && p.best.is_some();
+        let reset = changed || defer(prior.phase, observed, matched, now, prior.due);
         let Some(g) = transition(if reset { stopped(1) } else { prior }, r, sync, matched, now)
             else { return Err(Fault::Overflow); };
         gates.push(g);
         roles.push(r);
+        // An Alternate has already discarded. Confirm this exact
+        // Proposal without claiming Learning or Forwarding.
+        if !shared && accepted && p.id == ingress && r == 0 {
+            let Some(mut reply) = wire else { return Err(Fault::Invalid); };
+            reply.flags = 68;
+            send.push(Transmission { port: ingress, payload: rstbpdu::encode(reply) });
+        }
         if r == 2 && (start || sync || changed) {
             let mut tx = ours;
             if shared { tx.flags = 12; }

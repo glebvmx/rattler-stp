@@ -22,7 +22,7 @@ same a b = eqb a.root b.root && eqb a.cost b.cost &&
 abbrev pub agrees : Bpdu → ℕ → Option Bpdu → Bool
 agrees ours ingress None = false
 agrees ours ingress (Some b) =
-    eqb ours.port ingress && eqb b.flags 120 && same ours b
+    eqb ours.port ingress && (eqb b.flags 120 || eqb b.flags 68) && same ours b
 
 abbrev pub fast : ℕ → ℕ → Bool → Bool → Bool
 fast r phase sync matched =
