@@ -10,10 +10,11 @@ import (
 
 type rapidBridge struct {
 	bridge
-	started bool
-	shared  bool // fixed for every port in this cold-start experiment
-	now     uint64
-	gates   []portGate
+	started  bool
+	multiple bool // all ports are attached to the same shared segment
+	shared   bool // fixed for every port in this cold-start experiment
+	now      uint64
+	gates    []portGate
 }
 
 type rapidAction struct {
@@ -49,6 +50,9 @@ func (b rapidBridge) request(e event) (event, error) {
 	kind := byte(9)
 	if b.shared {
 		kind = 13
+		if b.multiple {
+			kind = 14
+		}
 	}
 	return event{kind, e.now, e.ingress, append(buf, e.data...)}, nil
 }
@@ -77,7 +81,7 @@ func parseRapid(b rapidBridge, tick uint64, raw []byte) (rapidBridge, []rapidAct
 		raw[9] != 1 || be.Uint64(raw[10:]) != tick || tick < b.now {
 		return b, nil, errors.New("invalid RSTP snapshot header or clock")
 	}
-	next := rapidBridge{shared: b.shared, bridge: bridge{id: b.id, ports: make([]port, n)}, started: true, now: tick, gates: make([]portGate, n)}
+	next := rapidBridge{shared: b.shared, multiple: b.multiple, bridge: bridge{id: b.id, ports: make([]port, n)}, started: true, now: tick, gates: make([]portGate, n)}
 	raw = raw[18:]
 	for i, p := range b.ports {
 		if be.Uint16(raw) != p.id || be.Uint16(raw[2:]) != p.cost || raw[4] > 1 || raw[40] != 0 {

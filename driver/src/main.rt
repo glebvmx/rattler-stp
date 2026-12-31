@@ -386,7 +386,7 @@ fn rapid_response(s: &rapid::State, a: &rapid::Actions) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn rapid_request(mut input: &[u8], now: u64, ingress: u16, shared: bool) -> Option<Vec<u8>> {
+fn rapid_request(mut input: &[u8], now: u64, ingress: u16, profile: u8) -> Option<Vec<u8>> {
     let state = rapid_state(&mut input)?;
     let kind = byte(&mut input)?;
     if kind != 1 && (ingress != 0 || input.len() != 0) { return None; }
@@ -396,7 +396,8 @@ fn rapid_request(mut input: &[u8], now: u64, ingress: u16, shared: bool) -> Opti
         3 => rapid::Event::Advance(now),
         _ => return None,
     };
-    let (next, result) = rapid::step_on(state, event, shared);
+    let (next, result) = if profile == 14 { rapid::step_lan(state, event) }
+        else { rapid::step_on(state, event, profile == 13) };
     match result {
         Ok(a) => rapid_response(&next, &a),
         Err(Fault::Invalid) => None,
@@ -538,9 +539,9 @@ fn request(mut input: &[u8], mode: u32) -> Option<Vec<u8>> {
             out.extend_from_slice(&rstbpdu::encode(rstbpdu::decode(input)?));
             return Some(out);
         }
-        9 | 13 => {
+        9 | 13 | 14 => {
             if s.bridge != 0 || s.ports.len() != 0 { return None; }
-            return rapid_request(input, now, ingress, kind == 13);
+            return rapid_request(input, now, ingress, kind);
         }
         // Compare the simulator's cable predicate and checked time bound.
         12 => {

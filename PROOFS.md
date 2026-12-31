@@ -11,7 +11,7 @@ conformance or general convergence.
 The stand uses control A. It checks the contracts, theorem and typing files
 of fourteen libraries and the theorem and verdict of the program against
 [44 digests](ci/proofs.sha256). The manifest includes the
-cold gate predicate and the updated driver for v0.10.3.
+cold gate predicate and the updated driver for v0.11.0.
 The receipt identifies the exact commit tested. Digest counts describe build
 artifacts. A single file can contain several theorems.
 
@@ -633,3 +633,20 @@ from the Go wrapper returning the input snapshot. This comparison does not
 cover arbitrary forged snapshots, other driver kinds or IEEE conformance.
 Run the portable TestReferenceTrace and the isolated TestAudit, TestLiveDriver,
 TestMixedDriver, TestLiveNetworks and TestMixedNetworks tests.
+
+### Redundant attachments to one segment
+
+In the kind 14 experiment all the ports of one bridge share a segment.
+For the same first ID and elected root port, `one-attachment` shows
+uniqueness among ports with an eligible role. `lan-inactive` shows that
+a successful transition for any other role leaves learning and forwarding
+off. These lemmas assume a common atomic snapshot and distinct IDs. They
+do not prove physical atomicity, peer liveness or multi-segment safety.
+
+[TestSegment](sim/attachment_test.go) checks every prefix of each local
+permutation of five initial frame deliveries at three bridges with two
+ports each. Each of the 978 prefixes is advanced through two delays. A
+separate path checks that changing to a lower-cost root port first closes
+the old attachment. [TestMixedDownstream](sim/migration_driver_test.go)
+checks classic TX, continued refresh and the eventual expiry of a silent
+peer. The mixed profile still requires peer observations.

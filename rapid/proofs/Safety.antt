@@ -3,7 +3,7 @@ from RattleGenerated.Prelude use Bool, eqb, ◌||◌, Option, Some, None, true, 
 from Rattle.bpdu.types use Bpdu
 from Rattle.gate.types use Gate
 from Rattle.gate.specs use stopped, learn, forward
-from Rattle.rapid.specs use role, same, agrees, transition, fast, defer
+from Rattle.rapid.specs use role, same, agrees, transition, fast, defer, attachment
 
 pub root-only : (local : ℕ) (ours : Bpdu) (best : Option Bpdu) →
     role local ours best ≡ 1 → ours.port ≡ local
@@ -59,3 +59,16 @@ early-echo ours b ingress old next now step closed open-port early =
 
 pub silent-timeout : (now due : ℕ) → due ≤ now → defer 2 false false now due ≡ true
 silent-timeout now due elapsed = grind_qf
+
+-- For a single atomic snapshot all ports share the same first and local.
+pub one-attachment : (first local a b : ℕ) →
+    attachment first local a ≢ 0 → attachment first local a ≢ 3 →
+    attachment first local b ≢ 0 → attachment first local b ≢ 3 → a ≡ b
+one-attachment first local a b a0 a3 b0 b3 = grind_qf
+
+pub lan-inactive : (first local id now : ℕ) (old next : Gate) →
+    attachment first local id ≢ 1 → attachment first local id ≢ 2 →
+    transition old (attachment first local id) false false now ≡ Some next →
+    (learn next ≡ false) × (forward next ≡ false)
+lan-inactive first local id now old next nonroot nondesignated step =
+    (grind_qf, grind_qf)
