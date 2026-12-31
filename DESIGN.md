@@ -708,6 +708,7 @@ input must be followed by a sample of the affected source MAC.
 Linux state numbers 0 through 4 mean Disabled, Listening, Learning,
 Forwarding and Blocking respectively. The [replay](sim/classic_shadow.go)
 translates those values to model phases and checks each MAC against the
-driver's dynamic table. Samples never populate that table. Classic records
+driver's dynamic table. The classic port number is the low byte of the
+Port ID. Samples never populate that table. Classic records
 are separate from migration because only the classic topology driver
 tracks individual MAC addresses. The two traces have independent clocks.

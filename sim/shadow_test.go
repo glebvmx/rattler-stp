@@ -93,6 +93,16 @@ func TestClassicShadow(t *testing.T) {
 	if err := run(trace); err != nil {
 		t.Fatal(err)
 	}
+	// Classic port priority occupies the high byte. Reusing the RSTP
+	// mask here would compare the observed port 1 with 1025.
+	priority := strings.Replace(trace, "8001/4", "8401/4", 1)
+	if err := run(priority); err != nil {
+		t.Fatal(err)
+	}
+	wrong := strings.Replace(priority, "020000000102 1", "020000000102 1025", 1)
+	if err := run(wrong); err == nil || !strings.Contains(err.Error(), "model phase=learning FDB=1") {
+		t.Fatalf("wrong classic port number: %v", err)
+	}
 	for _, tc := range []struct{ from, to, reason string }{
 		{"8001/4", "8001/4 8002/4", "shadow line 1"},
 		{"3839 sample", "3838 sample", "shadow line 3"},

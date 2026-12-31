@@ -88,7 +88,7 @@ func (s *classicShadow) record(d *driver, out observe.Predictions, f []string) e
 	var predicted uint16
 	for _, entry := range s.b.change.entries {
 		if entry.mac == mac {
-			predicted = entry.port & 4095
+			predicted = entry.port & 255 // classic Port ID has eight priority bits
 		}
 	}
 	phase := s.b.gates[0].phase
