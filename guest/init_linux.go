@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/glebvmx/rattler-stp/observe"
 )
 
 const (
@@ -91,13 +93,38 @@ func capture(fd int) []byte {
 	panic("Linux bridge did not advertise itself as root")
 }
 
-func expectRoot(want uint64, port, cost string) {
+// Listen independently on the bridge end of the veth. The test
+// harness injects on peer0. The observer only receives on tap0.
+type tap int
+
+func (fd tap) Receive() ([]byte, error) {
+	var frame [2048]byte
+	end := time.Now().Add(4 * time.Second)
+	for time.Now().Before(end) {
+		n, from, err := syscall.Recvfrom(int(fd), frame[:], 0)
+		if err == syscall.EINTR || err == syscall.EAGAIN {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		addr, ok := from.(*syscall.SockaddrLinklayer)
+		if ok && addr.Pkttype != syscall.PACKET_OUTGOING && n >= 6 && bytes.Equal(frame[:6], group) {
+			return frame[:n], nil
+		}
+	}
+	return nil, fmt.Errorf("missing ingress BPDU")
+}
+
+func expectRoot(trace observe.TraceRecorder, want uint64, port, cost string) {
 	const dir = "/sys/class/net/br0/bridge/"
 	end := time.Now().Add(2 * time.Second)
 	for {
-		id := strings.ReplaceAll(read(dir+"root_id"), ".", "")
+		raw := read(dir + "root_id")
+		id := strings.ReplaceAll(raw, ".", "")
 		p, c := read(dir+"root_port"), read(dir+"root_path_cost")
 		if id == fmt.Sprintf("%016x", want) && p == port && c == cost {
+			check(trace.Election(raw, p, c))
 			fmt.Printf("LINUX_ROOT=%s port=%s cost=%s\n", id, p, c)
 			return
 		}
@@ -149,11 +176,26 @@ func experiment() {
 		panic("kernel STP is not active")
 	}
 	fmt.Printf("LINUX_BPDU=%x\n", capture(fd))
+	ingress, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, ethAll)
+	check(err)
+	defer syscall.Close(ingress)
+	tapIndex, err := strconv.Atoi(read("/sys/class/net/tap0/ifindex"))
+	check(err)
+	check(syscall.Bind(ingress, &syscall.SockaddrLinklayer{Ifindex: tapIndex, Protocol: ethAll}))
+	check(syscall.SetsockoptTimeval(ingress, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &syscall.Timeval{Usec: 200000}))
+	var buf strings.Builder
+	fmt.Fprintf(&buf, "STP1 %016x 8001/4\n", uint64(localID))
+	trace := observe.TraceRecorder{Clock: observe.StartClock(), W: &buf}
 	inject(fd, index, inferior)
+	check(trace.Capture(tap(ingress), 0x8001, 0))
 	capture(fd) // observe a subsequent local-root advertisement
-	expectRoot(localID, "0", "0")
+	expectRoot(trace, localID, "0", "0")
 	inject(fd, index, superior)
-	expectRoot(be.Uint64(superior[5:]), "1", "4")
+	check(trace.Capture(tap(ingress), 0x8001, 0))
+	expectRoot(trace, be.Uint64(superior[5:]), "1", "4")
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		fmt.Println("SHADOW", line)
+	}
 }
 
 func main() {

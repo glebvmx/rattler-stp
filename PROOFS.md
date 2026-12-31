@@ -650,3 +650,20 @@ separate path checks that changing to a lower-cost root port first closes
 the old attachment. [TestMixedDownstream](sim/migration_driver_test.go)
 checks classic TX, continued refresh and the eventual expiry of a silent
 peer. The mixed profile still requires peer observations.
+
+## Shadow and extended runs
+
+The Linux test records ingress at the bridge-facing end of the veth in
+the isolated guest. The shadow runner checks the two observed elections
+by replaying that capture, separately from the existing reverse-direction
+payload check. It reports SHADOW_STP_OK only on successful comparison.
+Kernel STP supplies Configuration BPDUs. The RSTP events, generation changes,
+repeated cuts, malformed traces and expiry in TestShadow are synthetic.
+No assertion compares Linux forwarding permissions or MAC contents.
+
+On the isolated stand with the pinned STP_DRIVER, run
+`go test -tags extended -run '^TestExtended$' -count=1 -timeout=75m -parallel=4 -v ./sim`.
+This opt-in campaign covers seeds 1 through 10000 per mode in disjoint
+blocks of 1000 with an independent driver per block. The default stand
+receipt covers its own 1000-case series. Retain the extended log separately
+and check the nine summaries for every seed block.
