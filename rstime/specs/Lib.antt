@@ -21,3 +21,8 @@ drive old r enabled end reset sync match-ack now =
             (Some (stopped 4))
             (transition (cond reset (stopped 1) old) r sync (match-ack && not reset) now))
         (Some (stopped 1))) (Some (stopped 0))
+
+abbrev pub flags : ℕ → ℕ → ℕ
+flags role phase =
+    cond (eqb role 2) (cond (eqb phase 4) 60 (cond (eqb phase 3) 28 14))
+        (cond (eqb role 1) (cond (eqb phase 4) 56 (cond (eqb phase 3) 24 8)) 4)

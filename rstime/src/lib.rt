@@ -237,7 +237,9 @@ fn age(ports: &[Port], v: Vector) -> u16 {
     0
 }
 
-fn flags(role: u8, phase: u8) -> u8 {
+fn flags(role: u8, phase: u8) -> u8
+    ensures { result ≡ specs.flags role phase }
+{
     if role == 2 {
         if phase == 4 { return 60; }
         return if phase == 3 { 28 } else { 14 };

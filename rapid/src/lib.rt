@@ -100,14 +100,27 @@ fn profile(b: Bpdu) -> bool {
     b.port % 4096 != 0 && b.age == 0 && b.max_age == 5120 && b.hello == 512 && b.delay == 3840
 }
 
-fn consistent(s: &State, v: Vector, p: Port, g: Gate, shared: bool) -> bool {
+// Several attachments to exactly one physical segment. Only the
+// elected ingress, or the lowest local ID on the root, may be active.
+pub fn attachment(first: u16, local: u16, id: u16) -> u8
+    ensures { result ≡ specs.attachment first local id }
+{
+    if local == 0 {
+        if first == id { 2 } else { 3 }
+    } else {
+        if local == id { 1 } else { 0 }
+    }
+}
+
+fn consistent(s: &State, v: Vector, p: Port, g: Gate, shared: bool, first: u16) -> bool {
     if !s.started {
         return p.best.is_none() && g.phase == 0 && g.since == 0 && g.due == 0;
     }
     if let Some(b) = p.best {
         if !profile(b) || (b.flags != 14 && !(shared && b.flags == 12)) { return false; }
     }
-    let r = role(v.local, proposal(s.bridge, v, p.id), p.best);
+    let r = if first == 0 { role(v.local, proposal(s.bridge, v, p.id), p.best) }
+        else { attachment(first, v.local, p.id) };
     if g.phase == 2 || g.phase == 3 {
         return (r == 2 || (shared && r == 1)) && (g.phase != 3 || p.best.is_some()) &&
             g.since <= s.now && s.now < g.due && g.due - g.since == 3840;
@@ -118,12 +131,12 @@ fn consistent(s: &State, v: Vector, p: Port, g: Gate, shared: bool) -> bool {
 
 // Agreement carries the proposal's priority fields. It is never an election
 // candidate. The returned bit also permits a repeated proposal to resync.
-fn collect(s: &State, shared: bool, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
+fn collect(s: &State, shared: bool, first: u16, now: u64, advance: bool, ingress: u16, wire: Option<Bpdu>)
     -> Result<(Vec<Port>, bool), Fault>
 {
     // The single shared segment has one attachment per bridge. Multiple
     // attachments can both open before a delayed self-frame selects Backup.
-    if shared && s.ports.len() != 1 { return Err(Fault::Invalid); }
+    if shared && first == 0 && s.ports.len() != 1 { return Err(Fault::Invalid); }
     if s.ports.len() != s.gates.len() || s.ports.len() > 255 { return Err(Fault::Invalid); }
     let v = stp::winner(s.bridge, &s.ports)?;
     let mut ports = Vec::new();
@@ -139,7 +152,7 @@ fn collect(s: &State, shared: bool, now: u64, advance: bool, ingress: u16, wire:
         if number == 0 || number >= 4096 || p.id <= previous || p.cost == 0 {
             return Err(Fault::Invalid);
         }
-        if used[number] || !consistent(s, v, p, g, shared) || !timers::allowed(s.now, now, g.due, advance) {
+        if used[number] || !consistent(s, v, p, g, shared, first) || !timers::allowed(s.now, now, g.due, advance) {
             return Err(Fault::Invalid);
         }
         used[number] = true;
@@ -170,7 +183,7 @@ pub fn defer(phase: u8, observed: bool, matched: bool, now: u64, due: u64) -> bo
     phase == 2 && !observed && !matched && now >= due
 }
 
-fn apply(s: &State, shared: bool, event: Event<'_>) -> Result<(State, Actions), Fault>
+fn apply(s: &State, shared: bool, multiple: bool, event: Event<'_>) -> Result<(State, Actions), Fault>
     ensures { (x : _) → result ≡ Ok x → s.now.now ≤ x.0.now }
 {
     let (now, start, advance, ingress, wire) = match event {
@@ -185,7 +198,11 @@ fn apply(s: &State, shared: bool, event: Event<'_>) -> Result<(State, Actions), 
     if s.started == start || (!s.started && s.now != 0) || now < s.now {
         return Err(Fault::Invalid);
     }
-    let (ports, accepted) = collect(s, shared, now, advance, ingress, wire)?;
+    let first = if multiple {
+        if s.ports.len() == 0 { return Err(Fault::Invalid); }
+        s.ports[0].id
+    } else { 0 };
+    let (ports, accepted) = collect(s, shared, first, now, advance, ingress, wire)?;
     let v = stp::winner(s.bridge, &ports)?;
     let sync = !shared && accepted && v.local == ingress;
     let old = if shared { stp::winner(s.bridge, &s.ports)? } else { v };
@@ -197,7 +214,8 @@ fn apply(s: &State, shared: bool, event: Event<'_>) -> Result<(State, Actions), 
         if i >= ports.len() || i >= s.gates.len() { return Err(Fault::Invalid); }
         let p = ports[i];
         let ours = proposal(s.bridge, v, p.id);
-        let r = role(v.local, ours, p.best);
+        let r = if multiple { attachment(first, v.local, p.id) }
+            else { role(v.local, ours, p.best) };
         let matched = !shared && agrees(ours, ingress, wire);
         let prior = s.gates[i];
         // After synchronization only a matching reply can authorize
@@ -246,7 +264,19 @@ pub fn step_on(state: State, event: Event<'_>, shared: bool) -> (State, Result<A
     ensures { state.now ≤ result.0.now }
     ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
 {
-    match apply(&state, shared, event) {
+    match apply(&state, shared, false, event) {
+        Err(e) => (state, Err(e)),
+        Ok((next, output)) => (next, Ok(output)),
+    }
+}
+
+/// One shared segment with redundant attachments. The caller must
+/// apply the complete snapshot atomically, including closures.
+pub fn step_lan(state: State, event: Event<'_>) -> (State, Result<Actions, Fault>)
+    ensures { state.now ≤ result.0.now }
+    ensures { (e : _) → result.1 ≡ Err e → result.0 ≡ state }
+{
+    match apply(&state, true, true, event) {
         Err(e) => (state, Err(e)),
         Ok((next, output)) => (next, Ok(output)),
     }

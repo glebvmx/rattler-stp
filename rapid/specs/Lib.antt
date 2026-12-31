@@ -37,3 +37,7 @@ transition old r sync matched now =
 abbrev pub defer : ℕ → Bool → Bool → ℕ → ℕ → Bool
 defer phase observed matched now due =
     eqb phase 2 && not observed && not matched && leb due now
+
+abbrev pub attachment : ℕ → ℕ → ℕ → ℕ
+attachment first local id =
+    cond (eqb local 0) (cond (eqb first id) 2 3) (cond (eqb local id) 1 0)

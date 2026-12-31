@@ -2,7 +2,7 @@
 from RattleGenerated.Prelude use Bool, Some, None, true, false, ℕ, ◌≡◌, ◌≢◌, ◌+◌, ◌≤◌, ◌<◌
 from Rattle.gate.types use Gate
 from Rattle.gate.specs use stopped
-from Rattle.rstime.specs use expiry, fresh, drive
+from Rattle.rstime.specs use expiry, fresh, drive, flags
 
 pub bounded : (now age end : ℕ) → expiry now age ≡ Some end →
     (now < end) × (end ≤ now + 1536) × (end + age ≤ now + 5120)
@@ -19,3 +19,15 @@ expired old r end now reset sync match-ack elapsed = grind_qf
 pub cut : (old : Gate) (r end now : ℕ) (reset sync match-ack : Bool) →
     drive old r false end reset sync match-ack now ≡ Some (stopped 0)
 cut old r end now reset sync match-ack = grind_qf
+
+pub learning-advertisement : (phase : ℕ) →
+    flags 2 phase ≡ 28 → phase ≡ 3
+learning-advertisement phase emitted = grind_qf
+
+pub learning-no-proposal : flags 2 3 ≡ 28
+learning-no-proposal = grind_qf
+
+-- A reset cannot reuse a matching echo to open a Designated gate.
+pub reset-closed : (old : Gate) (end now : ℕ) (matched : Bool) →
+    now < end → drive old 2 true end true false matched now ≢ Some (stopped 4)
+reset-closed old end now matched live = grind_qf
