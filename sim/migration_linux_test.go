@@ -5,11 +5,14 @@ package main
 import (
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/glebvmx/rattler-stp/observe"
 )
 
 func TestLinuxBridge(t *testing.T) {
@@ -83,8 +86,11 @@ func TestLinuxBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var records []string
+	var records, shadow []string
 	for _, line := range strings.Split(string(out), "\n") {
+		if v, ok := strings.CutPrefix(line, "SHADOW "); ok {
+			shadow = append(shadow, v)
+		}
 		if strings.HasPrefix(line, "LINUX_") {
 			records = append(records, line)
 		}
@@ -110,5 +116,12 @@ func TestLinuxBridge(t *testing.T) {
 	if root.root != superior || root.cost != 0 || root.parent != 0 || root.roles[0] != designated {
 		t.Fatalf("superior bridge did not remain root: %+v", root)
 	}
+	if len(shadow) != 5 || !strings.Contains(shadow[1], " rx ") || !strings.Contains(shadow[2], " root ") || !strings.Contains(shadow[3], " rx ") || !strings.Contains(shadow[4], " root ") {
+		t.Fatal(shadow)
+	}
+	if err := replayShadow(d, strings.NewReader(strings.Join(shadow, "\n")), observe.Log{W: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("SHADOW_STP_OK")
 	complete = true
 }

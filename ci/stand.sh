@@ -110,6 +110,9 @@ done
 grep -qx "migration random cases=1000 first_seed=1 events=99000 replay=ok" "$out/tests.log"
 grep -qx LINUX_STP_OK "$out/tests.log"
 grep -qx BIDIRECTIONAL_STP_OK "$out/tests.log"
+grep -qx "SHADOW_STP_OK" "$out/tests.log"
+grep -q -- "--- PASS: TestShadow " "$out/tests.log"
+grep -q -- "--- PASS: TestRepeatedCuts " "$out/tests.log"
 for t in RecoveryDriver RecoveryPremises Recovery; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done

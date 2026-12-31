@@ -54,3 +54,11 @@ considering authority over forwarding state.
 5. Require a clean differential run, repeatable fault campaigns and independent
    review before handing the adapter to an integration owner. Production
    forwarding authority remains a separate decision.
+
+### Integration status
+
+The [shadow runner](DESIGN.md#offline-linux-observation) compares two Linux
+elections from an isolated guest. Extend the capture to port-state and FDB
+observations before comparing those predictions with a real data plane.
+Arbitrary mixed-version topologies, normative clause review and physical
+forwarding authority remain open.

@@ -661,3 +661,32 @@ confirmed original without publishing a reduced file.
 The resulting `minimal.json` is one-deletion
 minimal under this criterion. A different combination can be shorter.
 The explicit `-save` option writes a successful plan to a new file.
+
+## Offline Linux observation
+
+The Go [observation interfaces](observe/observe.go) separate time and
+frame receipt from three prediction sinks. The recorder removes Ethernet
+and LLC framing and keeps the BPDU payload. The [shadow runner](sim/shadow.go)
+has no interface to transmit a packet, change a port or flush the kernel
+FDB. It compares the driver with Go on each migration event and checks
+observed root ID, root port number and root path cost. The first mismatch
+terminates the run with its trace line. Predictions are written to stdout.
+
+Run `go run ./sim -mode shadow -replay trace.txt` with the matching
+STP_DRIVER. The first line is `STP1 bridge port/cost ...` with hexadecimal
+bridge and sorted port IDs and decimal costs. The rest of the file contains
+ordered records, one per line. Time starts at zero in 1/256 s ticks.
+
+| Record | Meaning |
+|---|---|
+| `tick rx port epoch payload` | Receive a hexadecimal BPDU on a hex port ID with a decimal link generation |
+| `tick down port` or `tick up port` | Change a simulated link and increment its generation |
+| `tick root bridge number cost` | Compare a hex root ID and decimal port number and path cost, both zero at the root |
+
+The runner services deadlines before same-tick input, requires a final
+election check and limits a run to 100,000 transitions. Replay starts
+from clean non-edge ports. Captures must include a complete input history.
+The isolated guest uses a separate listener on tap0 and records the kernel
+election after the two test offers. The fixture controls only its own veth
+inside a NIC-less VM. Extract the replay file from the stand output with
+`sed -n 's/^SHADOW //p' stand.log > trace.txt`.
