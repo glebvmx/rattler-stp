@@ -40,3 +40,17 @@ retained vectors, port identity across migration and independent Go traces.
 transmit and port-control boundaries. Start with trace replay and a
 read-only comparison. Test a separate integration in isolation before
 considering authority over forwarding state.
+
+## Integration milestones
+
+1. Track the [51-property baseline](audit/README.md) and separate source review,
+   implementation, conditional proof and differential tests for each RSTP ID.
+2. Compare the timed model with independent Go transitions on identical
+   inputs. Retain the first divergent event and replay delayed handshakes.
+3. Extend fault, migration and recovery checks before broadening the supported
+   media. Require evidence before relaxing the single-attachment restriction.
+4. Replay Linux observations offline, then compare in an isolated guest.
+   Keep predicted transmissions, forwarding and FDB actions observational.
+5. Require a clean differential run, repeatable fault campaigns and independent
+   review before handing the adapter to an integration owner. Production
+   forwarding authority remains a separate decision.
