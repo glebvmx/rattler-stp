@@ -52,6 +52,36 @@ func TestMixedDriver(t *testing.T) {
 		t.Fatal(classic)
 	}
 
+	t.Run("pendingLearning", func(t *testing.T) {
+		b := initial(portMode{})
+		b.id = 1
+		b, _ = step(t, b, event{kind: start}, 0)
+		heartbeat := auditFrame(1, 7, 2, p, 256, 8)
+		for tick := uint64(0); tick < 4096; tick += 512 {
+			if tick != 0 {
+				b, _ = step(t, b, event{kind: advance, now: tick}, 0)
+			}
+			b, _ = step(t, b, event{receive, tick + 1, p, heartbeat[:]}, 0)
+		}
+		b, _ = step(t, b, event{kind: advance, now: 3841}, 0)
+		b, tx := step(t, b, event{kind: advance, now: 4096}, 0)
+		if len(tx) != 1 || tx[0].data[4] != 28 || !b.modes[0].proposed || !b.gates[0].learn || b.gates[0].forward {
+			t.Fatalf("lost pending proposal %+v %v", b, tx)
+		}
+		ack := auditFrame(1, 0, 1, p, 0, 120)
+		b, _ = step(t, b, event{receive, 4097, p, ack[:]}, 0)
+		if !b.gates[0].forward || b.modes[0].proposed {
+			t.Fatal("late Agreement did not complete learning")
+		}
+	})
+	t.Run("classicAlias", func(t *testing.T) {
+		b := initial(portMode{})
+		b.ports = []port{{id: 0x8001, cost: 1}, {id: 0x8101, cost: 1}}
+		b.modes = make([]portMode, 2)
+		reject(t, b, event{kind: start}, 0, invalid)
+		b.ports[1].id = 0x8102
+		step(t, b, event{kind: start}, 0)
+	})
 	t.Run("hold", func(t *testing.T) {
 		wait, _ := step(t, classic, event{kind: advance, now: 512}, 0)
 		wait, tx := step(t, wait, event{receive, 768, p, offer[:]}, 0)

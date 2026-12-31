@@ -2,7 +2,11 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
-**v0.10.0** adds [conditional proofs for a single link failure](#one-failed-tree-link).
+**v0.10.1** keeps silent cold ports from learning or forwarding, adds
+a [shared LAN experiment](DESIGN.md#rapid-spanning-tree) and checks flag
+and timer boundaries with [independent Go expectations](sim/audit_test.go).
+
+v0.10.0 added [conditional proofs for a single link failure](#one-failed-tree-link).
 Classic STP remains the default.
 
 Which of two equal-cost links should a bridge use to reach the root? In the
@@ -53,7 +57,7 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use the matching v0.10.0 driver for all modes.
+Use the matching v0.10.1 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget

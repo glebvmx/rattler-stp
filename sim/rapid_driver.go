@@ -11,6 +11,7 @@ import (
 type rapidBridge struct {
 	bridge
 	started bool
+	shared  bool // fixed for every port in this cold-start experiment
 	now     uint64
 	gates   []portGate
 }
@@ -45,7 +46,11 @@ func (b rapidBridge) request(e event) (event, error) {
 		buf = be.AppendUint64(buf, g.due)
 	}
 	buf = append(buf, e.kind)
-	return event{9, e.now, e.ingress, append(buf, e.data...)}, nil
+	kind := byte(9)
+	if b.shared {
+		kind = 13
+	}
+	return event{kind, e.now, e.ingress, append(buf, e.data...)}, nil
 }
 
 func (d *driver) rapidStep(b rapidBridge, e event) (rapidBridge, []rapidAction, error) {
@@ -72,7 +77,7 @@ func parseRapid(b rapidBridge, tick uint64, raw []byte) (rapidBridge, []rapidAct
 		raw[9] != 1 || be.Uint64(raw[10:]) != tick || tick < b.now {
 		return b, nil, errors.New("invalid RSTP snapshot header or clock")
 	}
-	next := rapidBridge{bridge: bridge{id: b.id, ports: make([]port, n)}, started: true, now: tick, gates: make([]portGate, n)}
+	next := rapidBridge{shared: b.shared, bridge: bridge{id: b.id, ports: make([]port, n)}, started: true, now: tick, gates: make([]portGate, n)}
 	raw = raw[18:]
 	for i, p := range b.ports {
 		if be.Uint16(raw) != p.id || be.Uint16(raw[2:]) != p.cost || raw[4] > 1 || raw[40] != 0 {
@@ -80,7 +85,7 @@ func parseRapid(b rapidBridge, tick uint64, raw []byte) (rapidBridge, []rapidAct
 		}
 		p.present = raw[4] == 1
 		copy(p.best[:], raw[5:40])
-		if p.present && (!rapidProfile(raw[5:41]) || p.best[4] != 0x0e) || !p.present && p.best != (bpdu{}) {
+		if p.present && (!rapidProfile(raw[5:41]) || p.best[4] != 0x0e && !(b.shared && p.best[4] == 12)) || !p.present && p.best != (bpdu{}) {
 			return b, nil, fmt.Errorf("invalid retained proposal on %04x", p.id)
 		}
 		g := portGate{phase: raw[41], since: be.Uint64(raw[42:]), due: be.Uint64(raw[50:]), learn: raw[58] == 1, forward: raw[59] == 1}
@@ -103,7 +108,7 @@ func parseRapid(b rapidBridge, tick uint64, raw []byte) (rapidBridge, []rapidAct
 	for i, r := range next.roles {
 		g := next.gates[i]
 		if r > 3 || (r == rootPort) != (next.ports[i].id == next.parent) ||
-			(r == blocked || r == 3) != (g.phase == blocking) || r == rootPort && !g.forward {
+			(r == blocked || r == 3) != (g.phase == blocking) || r == rootPort && (!next.ports[i].present || !b.shared && !g.forward) || g.learn && !g.forward && !next.ports[i].present {
 			return b, nil, errors.New("inconsistent rapid role and gate")
 		}
 		if r == rootPort {
@@ -120,7 +125,7 @@ func parseRapid(b rapidBridge, tick uint64, raw []byte) (rapidBridge, []rapidAct
 	}
 	tx := make([]rapidAction, count)
 	for i := range tx {
-		if !rapidProfile(raw[2:38]) || raw[6] != 0x0e && raw[6] != 0x78 {
+		if !rapidProfile(raw[2:38]) || (b.shared && raw[6] != 12) || (!b.shared && raw[6] != 0x0e && raw[6] != 0x78) {
 			return b, nil, errors.New("invalid rapid transmission")
 		}
 		tx[i].port = be.Uint16(raw)

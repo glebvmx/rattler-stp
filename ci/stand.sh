@@ -28,7 +28,11 @@ build() {
         build --override_module="rattle=$tools/rattle" --repository_cache="$work/repository-cache" \
         --repository_disable_download --jobs=1 --color=no --curses=no --show_progress_rate_limit=30 "$@" 9>&-
 }
-build //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //fdb:fdb //change:change //convergence:convergence //rstbpdu:rstbpdu //rapid:rapid //rstime:rstime //migration:migration //recovery:recovery //driver:driver
+# When the reviewed outputs have already been pinned, fail on a cache
+# miss rather than generating another copy of the candidate.
+cache=()
+if [[ ${STP_REQUIRE_CACHE:-0} == 1 ]]; then cache=(--check_up_to_date); fi
+build "${cache[@]}" //codec:bpdu //election:election //:stp //timers:timers //gate:gate //timed:timed //fdb:fdb //change:change //convergence:convergence //rstbpdu:rstbpdu //rapid:rapid //rstime:rstime //migration:migration //recovery:recovery //driver:driver
 cmp "$tools/rattle/build/rattle" bazel-bin/external/rattle+/rattle
 (
     cd bazel-bin
@@ -60,6 +64,9 @@ done
 export STP_DRIVER="$root/bazel-bin/driver/driver"
 export STP_LINUX_GUEST=1
 go test -timeout=20m -count=1 -v ./sim | tee "$out/tests.log"
+for t in silent shared clockLimit learning roles refresh; do
+    grep -q -- "--- PASS: TestAudit/$t " "$out/tests.log"
+done
 for t in codec configuration local_tie overflow budget networks; do
     grep -q -- "--- PASS: TestRattler/$t " "$out/tests.log"
 done
@@ -94,7 +101,7 @@ grep -qx "rstp-timed random cases=1000 first_seed=1 events=829494 replay=ok" "$o
 for t in MixedWire MixedChain MixedDriver MixedNetworks LinuxBridge; do
     grep -q -- "--- PASS: Test$t " "$out/tests.log"
 done
-for t in hold downgradeTC badEcho suppressedProbe mcheck edge unsolicited guard invalid; do
+for t in classicAlias pendingLearning hold downgradeTC badEcho suppressedProbe mcheck edge unsolicited guard invalid; do
     grep -q -- "--- PASS: TestMixedDriver/$t " "$out/tests.log"
 done
 grep -qx "migration random cases=1000 first_seed=1 events=99000 replay=ok" "$out/tests.log"

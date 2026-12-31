@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -103,6 +104,9 @@ func (s liveNetwork) safe() error {
 func checkLiveClock(old, b liveBridge, e event) error {
 	want := old.helloAt
 	if e.kind == start || e.now == want {
+		if e.now > math.MaxUint64-helloTicks {
+			return errors.New("Hello clock overflow")
+		}
 		want = e.now + helloTicks
 	}
 	if b.helloAt != want {
@@ -116,7 +120,8 @@ func checkLiveClock(old, b liveBridge, e event) error {
 		if (e.kind == disable || e.kind == enable) && b.ports[p].id == e.ingress {
 			epoch++
 		}
-		if c.epoch != epoch || c.expires > e.now+3*helloTicks || c.tcUntil > e.now+2*helloTicks {
+		if c.epoch != epoch || c.expires != 0 && (c.expires <= e.now || c.expires-e.now > 3*helloTicks) ||
+			c.tcUntil != 0 && (c.tcUntil <= e.now || c.tcUntil-e.now > 2*helloTicks) {
 			return fmt.Errorf("unexpected port clock %+v on %04x at %d", c, b.ports[p].id, e.now)
 		}
 	}
