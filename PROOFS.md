@@ -659,7 +659,17 @@ by replaying that capture, separately from the existing reverse-direction
 payload check. It reports SHADOW_STP_OK only on successful comparison.
 Kernel STP supplies Configuration BPDUs. The RSTP events, generation changes,
 repeated cuts, malformed traces and expiry in TestShadow are synthetic.
-No assertion compares Linux forwarding permissions or MAC contents.
+A separate classic run resets the veth, confirms the local root and
+captures three distinct ingress sources at approximately 2, 17 and 32
+seconds. The guest reads tap0's brport/state and looks up those sources
+in br0's binary brforward records. The first source must be absent in
+Listening. The next two must appear on port 1 in Learning and Forwarding.
+Disabling the port must remove the last source. CLASSIC_PORT_FDB_OK
+requires all four observations and successful [replay](DESIGN.md#classic-port-and-fdb-observations).
+TestClassicShadow also checks both exact Forward Delay boundaries and
+rejects altered phases, MACs, timestamps, FDB entries and truncated traces.
+These samples do not measure precise kernel transition times, packet
+delivery to a second port, FDB ageing or RSTP flush behaviour.
 
 On the isolated stand with the pinned STP_DRIVER, run
 `go test -tags extended -run '^TestExtended$' -count=1 -timeout=75m -parallel=4 -v ./sim`.

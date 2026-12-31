@@ -58,7 +58,8 @@ considering authority over forwarding state.
 ### Integration status
 
 The [shadow runner](DESIGN.md#offline-linux-observation) compares two Linux
-elections from an isolated guest. Extend the capture to port-state and FDB
-observations before comparing those predictions with a real data plane.
+elections from an isolated guest. A [classic replay](DESIGN.md#classic-port-and-fdb-observations)
+also compares four port-state and FDB snapshots on one veth. Two-port
+delivery, dynamic ageing and RSTP flush comparisons remain to be tested.
 Arbitrary mixed-version topologies, normative clause review and physical
 forwarding authority remain open.

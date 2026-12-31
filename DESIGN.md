@@ -690,3 +690,24 @@ The isolated guest uses a separate listener on tap0 and records the kernel
 election after the two test offers. The fixture controls only its own veth
 inside a NIC-less VM. Extract the replay file from the stand output with
 `sed -n 's/^SHADOW //p' stand.log > trace.txt`.
+
+### Classic port and FDB observations
+
+The same shadow command accepts a separate one-port trace, extracted with
+`sed -n 's/^CLASSIC //p' stand.log > classic.txt`. Its header is
+`CLASSIC1 bridge port/cost` with the same units and radix as STP1.
+Replay starts with a fresh classic topology driver and no peer. Each
+input must be followed by a sample of the affected source MAC.
+
+| Record | Meaning |
+|---|---|
+| `tick source mac` | Observe a source address on ingress, written as 12 hex digits |
+| `tick down` | Disable the simulated port and check the last observed MAC |
+| `tick sample state mac number` | Compare the Linux port state and learned port number, zero if the MAC is absent |
+
+Linux state numbers 0 through 4 mean Disabled, Listening, Learning,
+Forwarding and Blocking respectively. The [replay](sim/classic_shadow.go)
+translates those values to model phases and checks each MAC against the
+driver's dynamic table. Samples never populate that table. Classic records
+are separate from migration because only the classic topology driver
+tracks individual MAC addresses. The two traces have independent clocks.
