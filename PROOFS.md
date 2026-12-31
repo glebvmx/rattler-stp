@@ -667,3 +667,17 @@ This opt-in campaign covers seeds 1 through 10000 per mode in disjoint
 blocks of 1000 with an independent driver per block. The default stand
 receipt covers its own 1000-case series. Retain the extended log separately
 and check the nine summaries for every seed block.
+
+### Notification across a migration boundary
+
+[TestMixedNotification](sim/mixed_tc_test.go) injects a downstream TCN
+into a classic branch. It routes the real upstream notification, delayed
+acknowledgement and subsequent Configuration BPDU from the topology
+driver. The classic root acknowledges only the notifying branch. The mixed
+bridge on the other branch receives TC without TCA, requests a flush on
+its rapid port and later re-probes its classic ingress. The Go migration
+reference checks each mixed event.
+
+This scenario covers propagation from a classic subtree into migration.
+The two classic bridges handle TCN retry and acknowledgement. Kind 11
+still cannot originate or acknowledge TCN on its own.
