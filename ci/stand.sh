@@ -67,6 +67,7 @@ go test -timeout=20m -count=1 -v ./sim | tee "$out/tests.log"
 grep -q -- "--- PASS: TestReferenceTrace " "$out/tests.log"
 grep -q -- "--- PASS: TestSegment " "$out/tests.log"
 grep -q -- "--- PASS: TestMixedDownstream " "$out/tests.log"
+grep -q -- "--- PASS: TestMixedNotification " "$out/tests.log"
 for t in silent partial sharedPorts broadcast shared clockLimit learning roles refresh; do
     grep -q -- "--- PASS: TestAudit/$t " "$out/tests.log"
 done
