@@ -280,9 +280,11 @@ use the field layout above and byte 35 (Version 1 Length) must be zero.
 It checks the low 12 bits of the Port ID and rejects expired information.
 No Ethernet header, LLC or padding enters the codec.
 
-The [transition](rapid/src/lib.rt) accepts two flag combinations. Proposal
+The [transition](rapid/src/lib.rt) accepts three point-to-point flag combinations. Proposal
 (`0x0e`) indicates a discarding Designated port. Agreement (`0x78`) carries
-the Root role with Learning and Forwarding set. In this model an Agreement
+the Root role with Learning and Forwarding set. An Alternate
+receiving an accepted Proposal acknowledges it with Agreement (0x44)
+while keeping Learning and Forwarding clear. In this model an Agreement
 echoes the proposal's four priority fields. There is no generation number.
 Two successive proposals with identical fields are indistinguishable.
 The model assumes trusted, unmodified frames in reliable directional FIFOs.
@@ -311,9 +313,11 @@ It fixes Message Age, Max Age, Hello Time and Forward Delay to 0, 5120,
    and port. Other valid echoes have no effect on election. Alternate
    and Backup always discard. The gate representation maps phases 1 and
    2 to Discarding (blocked or waiting), 3 to Learning and 4 to Forwarding.
-   Without agreement a Designated port must have a retained peer
-   advertisement to enter Learning at its first deadline. A silent port
-   repeats the waiting interval without learning. Learning lasts another
+   Without agreement only a Designated port on the root bridge may enter
+   Learning at its first deadline, and only with a retained advertisement.
+   A silent port repeats the interval. After synchronization a non-root
+   bridge waits for a matching echo on each Designated port. Retained
+   proposals can predate the root change. Learning lasts another
    Forward Delay before forwarding. `Advance(t)` processes due gates. Serve the
    earliest nonzero deadline before a same-tick arrival. Skipped deadlines
    and backwards time are invalid. Unrepresentable deadlines return Overflow.
@@ -339,7 +343,7 @@ Choose the protocol before starting a run. Switching requires empty queues
 and a fresh state. The classic decoder retains its original policy for the
 version byte of type 0 Configuration BPDUs. It rejects type 2. The rapid
 profile rejects classic Configuration and TCN payloads. An unanswered
-proposal uses the delay path without negotiating a different wire version.
+proposal never negotiates a different wire version.
 There is no automatic protocol migration, per-port medium selection or edge handling,
 periodic refresh, expiry, link repair, TC propagation or FDB handling in
 rapid mode. The timed, topology and fault exercises use classic STP.

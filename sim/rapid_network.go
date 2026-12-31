@@ -126,6 +126,12 @@ func (s rapidNetwork) apply(d *driver, g *topology, i int, e event) error {
 				be.Uint64(f[17:]) != b.id || be.Uint16(f[25:]) != a.port {
 				return fmt.Errorf("invalid proposal on %016x/%04x", b.id, a.port)
 			}
+		case 0x44: // Alternate Agreement, both data controls off
+			f[4] = 0x0e
+			if e.kind != receive || e.ingress != a.port || b.roles[p] != blocked ||
+				b.gates[p].learn || b.gates[p].forward || !slices.Equal(f[:], e.data) {
+				return fmt.Errorf("invalid alternate agreement on %016x/%04x", b.id, a.port)
+			}
 		case 0x78: // Root, Agreement, Learning, Forwarding
 			f[4] = 0x0e
 			if e.kind != receive || e.ingress != a.port || b.roles[p] != rootPort ||
@@ -266,7 +272,18 @@ func searchRapid(d *driver, f fixture, budget int) (stats, error) {
 			m.states++
 			m.maxDepth = max(m.maxDepth, len(path))
 		}
-		if drained {
+		if !drained {
+			// Freeze every FIFO prefix, including partially synchronized
+			// triangles. These probes must not mutate the BFS frontier.
+			stalled := v.state.clone()
+			for _, tick := range []uint64{3840, 7680} {
+				for j := range stalled.nodes {
+					if err := stalled.apply(d, f.g, j, event{kind: advance, now: tick}); err != nil {
+						return m, witness(v.path, fmt.Errorf("stalled at tick %d on node %d: %w", tick, j, err))
+					}
+				}
+			}
+		} else {
 			m.terminals++
 			if err := v.state.clone().finish(d, f.g, o); err != nil {
 				return m, witness(v.path, err)

@@ -64,7 +64,7 @@ done
 export STP_DRIVER="$root/bazel-bin/driver/driver"
 export STP_LINUX_GUEST=1
 go test -timeout=20m -count=1 -v ./sim | tee "$out/tests.log"
-for t in silent shared clockLimit learning roles refresh; do
+for t in silent partial broadcast shared clockLimit learning roles refresh; do
     grep -q -- "--- PASS: TestAudit/$t " "$out/tests.log"
 done
 for t in codec configuration local_tie overflow budget networks; do
@@ -86,7 +86,7 @@ done
 for name in pair parallel triangle; do
     grep -q "^rstp $name states=.* transitions=.* terminals=.* replay=ok$" "$out/tests.log"
 done
-grep -qx "rstp random cases=1000 first_seed=1 deliveries=215698 replay=ok" "$out/tests.log"
+grep -qx "rstp random cases=1000 first_seed=1 deliveries=225142 replay=ok" "$out/tests.log"
 for t in handshake age epoch overflow; do
     grep -q -- "--- PASS: TestLiveDriver/$t " "$out/tests.log"
 done

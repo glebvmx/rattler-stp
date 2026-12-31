@@ -2,7 +2,7 @@
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
-**v0.10.1** keeps silent cold ports from learning or forwarding, adds
+**v0.10.2** keeps silent cold ports from learning or forwarding, adds
 a [shared LAN experiment](DESIGN.md#rapid-spanning-tree) and checks flag
 and timer boundaries with [independent Go expectations](sim/audit_test.go).
 
@@ -57,7 +57,7 @@ go run ./sim -case triangle -replay 0,2
 go run ./sim -random 1000 -seed 1
 ```
 
-Use the matching v0.10.1 driver for all modes.
+Use the matching v0.10.2 driver for all modes.
 The last command explores all reachable FIFO delivery states of three small
 fixtures, tests the larger examples and runs 1,000 seeded networks. Use
 `-random 1 -seed N` to repeat one random case. An exhausted state budget

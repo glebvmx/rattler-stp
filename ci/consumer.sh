@@ -15,7 +15,7 @@ exec 9>"$work/verify.lock"
 flock -n 9
 check_inputs
 snapshot=$(mktemp -d "$work/consumer-$digest.XXXXXXXX")
-archive="$snapshot/rattler-stp-0.10.1.tar.gz"
+archive="$snapshot/rattler-stp-0.10.2.tar.gz"
 cp -- "$original" "$archive"
 chmod 400 "$archive"
 test "$(sha256sum < "$archive" | cut -d' ' -f1)" = "$digest"
@@ -28,8 +28,8 @@ test "$(git get-tar-commit-id < "$snapshot/source.tar")" = "$EXPECTED_SHA"
     pin=$(awk '$2 == "driver/driver.verdict" {print $1}' "$root/ci/proofs.sha256")
     test "$(sha256sum < "$STP_DRIVER" | cut -d' ' -f1)" = "$pin"
     cd "$snapshot"
-    tar -xf source.tar rattler-stp-0.10.1/go.mod rattler-stp-0.10.1/sim
-    cd rattler-stp-0.10.1
+    tar -xf source.tar rattler-stp-0.10.2/go.mod rattler-stp-0.10.2/sim
+    cd rattler-stp-0.10.2
     go test -count=1 -run "^(TestAudit|TestAccounts|TestRapidDriver|TestLiveDriver|TestMixedDriver|TestRecoveryDriver)$" -v ./sim
     go run ./sim -case triangle
     go run ./sim -mode rstp -case pair -replay 1,0,1
@@ -55,12 +55,12 @@ cd "$client"
 cat >MODULE.bazel <<END
 module(name = "bridge_client")
 bazel_dep(name = "rattle")
-bazel_dep(name = "rattler_stp", version = "0.10.1")
+bazel_dep(name = "rattler_stp", version = "0.10.2")
 archive_override(
     module_name = "rattler_stp",
     urls = ["file://$archive"],
     integrity = "sha256-$integrity",
-    strip_prefix = "rattler-stp-0.10.1",
+    strip_prefix = "rattler-stp-0.10.2",
 )
 END
 cat >BUILD.bazel <<'END'

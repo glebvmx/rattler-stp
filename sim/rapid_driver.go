@@ -125,7 +125,7 @@ func parseRapid(b rapidBridge, tick uint64, raw []byte) (rapidBridge, []rapidAct
 	}
 	tx := make([]rapidAction, count)
 	for i := range tx {
-		if !rapidProfile(raw[2:38]) || (b.shared && raw[6] != 12) || (!b.shared && raw[6] != 0x0e && raw[6] != 0x78) {
+		if !rapidProfile(raw[2:38]) || (b.shared && raw[6] != 12) || (!b.shared && raw[6] != 0x0e && raw[6] != 0x78 && raw[6] != 0x44) {
 			return b, nil, errors.New("invalid rapid transmission")
 		}
 		tx[i].port = be.Uint16(raw)

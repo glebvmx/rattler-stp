@@ -37,6 +37,28 @@ func TestAudit(t *testing.T) {
 		}
 	})
 	const p, q = 0x8001, 0x8002
+	drain := func(t *testing.T, s *rapidNetwork, g *topology, tick uint64) {
+		t.Helper()
+		// Deliver the original queued frames. All tree links must recover.
+		for n := 0; ; n++ {
+			ch := slices.IndexFunc(s.queues, func(x [][36]byte) bool { return len(x) > 0 })
+			if ch < 0 {
+				break
+			}
+			if n >= 100 {
+				t.Fatal("exchanges did not drain")
+			}
+			x := g.to[ch]
+			frame := s.queues[ch][0]
+			s.queues[ch] = s.queues[ch][1:]
+			if err := s.apply(d, g, x.node, event{receive, tick, s.nodes[x.node].ports[x.port].id, frame[:]}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := s.settled(g, reference(g), true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Run("silent", func(t *testing.T) {
 		for _, f := range examples()[1:3] {
 			s, err := bootRapid(d, f.g)
@@ -56,24 +78,78 @@ func TestAudit(t *testing.T) {
 					}
 				}
 			}
-			// Deliver the original queued frames. All tree links must recover.
-			for n := 0; ; n++ {
-				ch := slices.IndexFunc(s.queues, func(x [][36]byte) bool { return len(x) > 0 })
-				if ch < 0 {
-					break
-				}
-				if n >= 100 {
-					t.Fatal("exchanges did not drain")
-				}
-				x := f.g.to[ch]
-				frame := s.queues[ch][0]
-				s.queues[ch] = s.queues[ch][1:]
-				if err := s.apply(d, f.g, x.node, event{receive, 11521, s.nodes[x.node].ports[x.port].id, frame[:]}); err != nil {
-					t.Fatal(err)
+			drain(t, &s, f.g, 11521)
+		}
+	})
+	t.Run("partial", func(t *testing.T) {
+		g := examples()[2].g
+		s, err := bootRapid(d, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ch := range []int{3, 2, 3, 0, 5, 1, 1, 4, 4, 4} {
+			if len(s.queues[ch]) == 0 {
+				t.Fatalf("missing packet %d", ch)
+			}
+			if err := s.deliver(d, g, ch); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(s.queues[2]) == 0 || len(s.queues[3]) == 0 {
+			t.Fatal("missing delayed cross-link proposals")
+		}
+		for _, tick := range []uint64{3840, 7680} {
+			for i := range s.nodes {
+				if err := s.apply(d, g, i, event{kind: advance, now: tick}); err != nil {
+					t.Fatalf("tick %d node %d: %v", tick, i, err)
 				}
 			}
-			if err := s.settled(f.g, reference(f.g), true); err != nil {
-				t.Fatal(err)
+		}
+		for _, ep := range g.to[2:4] {
+			gate := s.nodes[ep.node].gates[ep.port]
+			if gate.learn || gate.forward {
+				t.Fatalf("stale proposal authorized %+v", gate)
+			}
+		}
+		drain(t, &s, g, 7681)
+	})
+	t.Run("broadcast", func(t *testing.T) {
+		// One shared segment. Deliver each actual advertisement to every
+		// other endpoint before advancing any bridge clock.
+		var nodes [3]rapidBridge
+		var frames [3][36]byte
+		for i := range nodes {
+			b := rapidBridge{bridge: bridge{id: uint64(i + 1), ports: []port{{id: p, cost: 7}}}, shared: true}
+			next, tx, err := d.rapidStep(b, event{kind: start})
+			if err != nil || len(tx) != 1 || tx[0].data[4] != 12 {
+				t.Fatalf("start %d: %v %v", i, tx, err)
+			}
+			nodes[i] = next
+			frames[i] = tx[0].data
+		}
+		for sender := range nodes {
+			for i := range nodes {
+				if i == sender {
+					continue
+				}
+				next, tx, err := d.rapidStep(nodes[i], event{receive, 0, p, frames[sender][:]})
+				if err != nil || len(tx) != 0 || next.gates[0].learn || next.gates[0].forward {
+					t.Fatalf("%d -> %d: %+v %v %v", sender, i, next, tx, err)
+				}
+				nodes[i] = next
+			}
+		}
+		for _, tick := range []uint64{3839, 3840, 7679, 7680} {
+			for i := range nodes {
+				next, tx, err := d.rapidStep(nodes[i], event{kind: advance, now: tick})
+				want := byte(rootPort)
+				if i == 0 {
+					want = designated
+				}
+				if err != nil || len(tx) != 0 || next.root != 1 || next.roles[0] != want || next.gates[0].learn != (tick >= 3840) || next.gates[0].forward != (tick >= 7680) {
+					t.Fatalf("tick %d node %d: %+v %v %v", tick, i, next, tx, err)
+				}
+				nodes[i] = next
 			}
 		}
 	})
