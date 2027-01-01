@@ -9,7 +9,7 @@
 
 AnTT results apply only to the stated properties and assumptions. Full compiler correctness remains open.
 
-[Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
+[Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
 **v0.11.0** adds an isolated experiment with redundant attachments to a single shared segment and independent Go checks of timed RSTP and migration.
 
