@@ -1,4 +1,13 @@
-# rattler-stp
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/qedran-dark.svg">
+  <img src="assets/qedran-light.svg" width="360" alt="QEDRAN — Quod Erat Demonstrandum.">
+</picture>
+
+# Spanning Tree Protocol
+
+[Qedran](https://github.com/glebvmx/rattler) · **Designed for AI. Verified by mathematics.**
+
+AnTT results apply only to the stated properties and assumptions. Full compiler correctness remains open.
 
 [Русский](README.ru.md) · [Design](DESIGN.md) · [Proofs](PROOFS.md) · [Roadmap](ROADMAP.md)
 
@@ -25,7 +34,7 @@ elected backup starts Listening at tick 6145. The preferred path returns
 before the backup can forward any user traffic.
 
 This research library models classic IEEE 802.1D-1998 in
-[Rattler](https://github.com/glebvmx/rattler). Both the [static](src/lib.rt)
+[Qedran](https://github.com/glebvmx/rattler). Both the [static](src/lib.rt)
 and [timed](timed/src/lib.rt) APIs take explicit events. A Go simulator
 drives the verified executable and compares settled networks with an
 independent shortest-path calculation. [AnTT coverage](PROOFS.md) includes

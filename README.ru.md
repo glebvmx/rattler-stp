@@ -1,4 +1,13 @@
-# rattler-stp
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/qedran-dark.svg">
+  <img src="assets/qedran-light.svg" width="360" alt="QEDRAN — Quod Erat Demonstrandum.">
+</picture>
+
+# Протокол связующего дерева STP
+
+[Qedran](https://github.com/glebvmx/rattler) · **Designed for AI. Verified by mathematics.**
+
+Результаты AnTT ограничены указанными свойствами и допущениями. Полная корректность компилятора остаётся открытым вопросом.
 
 [English](README.md) · [Архитектура](DESIGN.md) · [Доказательства](PROOFS.md) · [Планы](ROADMAP.md)
 
@@ -25,7 +34,7 @@
 порт получает право пересылать пользовательские кадры.
 
 Исследовательская библиотека моделирует классический IEEE 802.1D-1998 на
-[Rattler](https://github.com/glebvmx/rattler). [Статическое ядро](src/lib.rt)
+[Qedran](https://github.com/glebvmx/rattler). [Статическое ядро](src/lib.rt)
 и [ядро с таймерами](timed/src/lib.rt) получают события явно. Симулятор Go
 запускает проверенный драйвер и сравнивает установившееся состояние сети с
 независимым расчётом кратчайших путей. [Проверки AnTT](PROOFS.md) охватывают
