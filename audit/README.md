@@ -1,24 +1,24 @@
-# Повторный аудит STP и RSTP
+# STP and RSTP follow-up audit
 
-[Матрица](matrix.csv) фиксирует **51 свойство** дерева [6494614](https://github.com/glebvmx/rattler-stp/commit/64946141b619f35dc0aeafa37ad4785aea80ef12), вошедшего без изменения содержимого в [main](https://github.com/glebvmx/rattler-stp/commit/e754455effd69488baef4ef984c227004bccae9c). Это срез до следующих изменений модели.
+The [matrix](matrix.csv) records 51 properties at [6494614](https://github.com/glebvmx/rattler-stp/commit/64946141b619f35dc0aeafa37ad4785aea80ef12), merged into [main](https://github.com/glebvmx/rattler-stp/commit/e754455effd69488baef4ef984c227004bccae9c) with identical contents. Later model changes are outside this snapshot.
 
-30 свойств получили PASS в указанной области, 21 — PARTIAL. Второй статус означает, что свойство проверено лишь при дополнительных ограничениях или смежная часть поведения остаётся открытой. Каждый результат относится к формулировке в scope. Связанная лемма может покрывать только один шаг модели. Например, A42 проверяет арифметику Go тестом, а лемма bounded устанавливает границу времени в AnTT.
+Within the recorded scopes, 30 properties passed and 21 have partial coverage. PARTIAL indicates extra restrictions or related behavior still open. A linked lemma can cover a single model step. For example, A42 tests Go arithmetic while the AnTT lemma `bounded` establishes a time bound.
 
-## Три требования RSTP
+## Three RSTP requirements
 
-Основание — [профиль](https://github.com/glebvmx/network-specs/blob/f6e99fe8e9e08a558b3f3fe3c9501f1ebd4ba1d2/profiles/l2/rstp.md) и [реестр требований](https://github.com/glebvmx/network-specs/blob/f6e99fe8e9e08a558b3f3fe3c9501f1ebd4ba1d2/requirements/rstp.json). Поле profile группирует в том числе вспомогательные проверки. Для каждого ID статус проверки источника — **UNVERIFIED**. Для трёх остальных видов свидетельств покрытие частичное.
+See the [profile](https://github.com/glebvmx/network-specs/blob/f6e99fe8e9e08a558b3f3fe3c9501f1ebd4ba1d2/profiles/l2/rstp.md) and [requirements register](https://github.com/glebvmx/network-specs/blob/f6e99fe8e9e08a558b3f3fe3c9501f1ebd4ba1d2/requirements/rstp.json). The profile field also groups supporting checks. Source verification remains **UNVERIFIED** for each ID. Coverage is partial for the other three kinds of evidence.
 
-| ID | Реализация | Что устанавливает AnTT | Что проверяет Go и что остаётся |
-|---|---|---|---|
-| RSTP-TIMERS | A38–40, A42, A44–45 | Верхняя граница срока, исключение старого поколения, закрытие при истечении, удержание режима | До, в момент и после срока, обновление, глубины 17 и 18. Нужна сверка всех часов на каждом шаге |
-| RSTP-ROLES | A33, A43, A49 | Выбор единственного корневого порта при разных локальных ID, локальная связь роли и порта | Обратный порядок, стоимость, ничьи, отключение победителя, младшие 8 бит. Открыта общая сходимость после смены роли |
-| RSTP-HANDSHAKE | A34–37, A41, A46–48 | При синхронизации прочие порты закрыты. Раннее эхо должно совпасть с объявлением | Задержанные кадры, устаревший ответ, потеря Agreement, 0x1c, 0x44, реальная рассылка 0x0c. Открыты различение одинаковых предложений внутри одного поколения и несколько подключений к одной общей среде |
+| ID | Implementation | AnTT result | Go checks and open questions |
+| --- | --- | --- | --- |
+| RSTP-TIMERS | A38–40, A42, A44–45 | Deadline bound, stale generation exclusion, closure at expiry and mode retention | Before, at and after expiry, refresh and depths 17 and 18. All clocks still need comparison at each step. |
+| RSTP-ROLES | A33, A43, A49 | Unique root port with distinct local IDs and a local link between role and port | Reverse order, costs, ties, disabling the winner and low eight bits. General convergence after role changes remains open. |
+| RSTP-HANDSHAKE | A34–37, A41, A46–48 | Other ports close during synchronization. Early echo must match the announcement. | Delayed frames, stale reply, lost Agreement, 0x1c, 0x44 and actual 0x0c transmission. Open cases include identical proposals within a generation and multiple attachments to a shared medium. |
 
-[IEEE 802.1Q-2022](https://standards.ieee.org/ieee/802.1q/10323/) — базовая редакция профиля. Доступна карточка стандарта. Требуется сопоставление с официальным текстом и [перечнем поправок](https://github.com/glebvmx/network-specs/blob/f6e99fe8e9e08a558b3f3fe3c9501f1ebd4ba1d2/ieee/802.1Q.md). До этого номера пунктов и нормативные результаты остаются незаполненными. Исторические ссылки classic на 802.1D-1998 относятся только к classic.
+The baseline is [IEEE 802.1Q-2022](https://standards.ieee.org/ieee/802.1q/10323/). The catalog entry is available. Clause numbers and normative results await comparison against the official text and [amendments](https://github.com/glebvmx/network-specs/blob/f6e99fe8e9e08a558b3f3fe3c9501f1ebd4ba1d2/ieee/802.1Q.md). Historical 802.1D-1998 references apply only to classic STP.
 
-## Воспроизведение
+## Reproduction
 
-1. Взять ревизию из ссылок матрицы. Проверить [portable CI](https://github.com/glebvmx/rattler-stp/actions/runs/53007445337) и [статус стенда](https://github.com/glebvmx/rattler-stp/pull/11).
-2. Сверить [манифест](https://github.com/glebvmx/rattler-stp/blob/64946141b619f35dc0aeafa37ad4785aea80ef12/ci/proofs.sha256) с SHA-256 `2efb8950288b55b69a5c4cf3b4c74f6d29153e3f0b412afd51ed8e7ce6c09d0f`. Квитанция относится к проверенному коммиту. На стенде прошёл 51 тест верхнего уровня, один тест может относиться к нескольким свойствам.
-3. С проверенным STP_DRIVER запустить `go test -count=1 -v ./sim -run '^(TestAudit|TestMixedDriver|TestLiveWire|TestRapidNetworks)$'`. Для полного набора, включая Linux, см. [порядок проверки](../PROOFS.md#verification).
-4. Контрпример A36 воспроизводится командой `go run ./sim -mode rstp -case triangle -replay 3,2,3,0,5,1,1,4,4,4,stall`. На тике 7680 поперечная линия должна оставаться закрытой. A37 проверяет отказ при двух подключениях и обмен трёх однопортовых мостов.
+1. Use the revision linked from the matrix. Check [portable CI](https://github.com/glebvmx/rattler-stp/actions/runs/53007445337) and the [stand status](https://github.com/glebvmx/rattler-stp/pull/11).
+2. Verify the [manifest](https://github.com/glebvmx/rattler-stp/blob/64946141b619f35dc0aeafa37ad4785aea80ef12/ci/proofs.sha256) against SHA-256 `2efb8950288b55b69a5c4cf3b4c74f6d29153e3f0b412afd51ed8e7ce6c09d0f`. The receipt covers the tested commit. The stand passed 51 top-level tests. A test can cover multiple properties.
+3. With a verified `STP_DRIVER`, run `go test -count=1 -v ./sim -run '^(TestAudit|TestMixedDriver|TestLiveWire|TestRapidNetworks)$'`. See [verification](../PROOFS.md#verification) for the full suite including Linux.
+4. Replay A36 with `go run ./sim -mode rstp -case triangle -replay 3,2,3,0,5,1,1,4,4,4,stall`. The cross-link must remain closed at tick 7680. A37 checks rejection for two attachments and traffic among three single-port bridges.
