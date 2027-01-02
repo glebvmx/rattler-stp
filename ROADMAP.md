@@ -36,7 +36,7 @@ retained vectors, port identity across migration and independent Go traces.
 
 ## Next milestone
 
-**Rattler NOS.** Design a Go adapter for Linux with explicit clock, receive,
+**Qedran NOS.** Design a Go adapter for Linux with explicit clock, receive,
 transmit and port-control boundaries. Start with trace replay and a
 read-only comparison. Test a separate integration in isolation before
 considering authority over forwarding state.
@@ -52,7 +52,7 @@ considering authority over forwarding state.
 4. Replay Linux observations offline, then compare in an isolated guest.
    Keep predicted transmissions, forwarding and FDB actions observational.
 5. Require a clean differential run, repeatable fault campaigns and independent
-   review before handing the adapter to the Rattler NOS team. Production
+   review before handing the adapter to the Qedran NOS team. Production
    forwarding authority remains a separate decision.
 
 ### Integration status

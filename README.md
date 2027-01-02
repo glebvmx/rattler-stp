@@ -5,7 +5,7 @@
 
 # Spanning Tree Protocol
 
-[Qedran](https://github.com/glebvmx/rattler) · **Designed for AI. Verified by mathematics.**
+[Qedran](https://github.com/glebvmx/qedran) · **Designed for AI. Verified by mathematics.**
 
 AnTT results apply only to the stated properties and assumptions. Full compiler correctness remains open.
 
@@ -34,7 +34,7 @@ elected backup starts Listening at tick 6145. The preferred path returns
 before the backup can forward any user traffic.
 
 This research library models classic IEEE 802.1D-1998 in
-[Qedran](https://github.com/glebvmx/rattler). Both the [static](src/lib.rt)
+[Qedran](https://github.com/glebvmx/qedran). Both the [static](src/lib.rt)
 and [timed](timed/src/lib.rt) APIs take explicit events. A Go simulator
 drives the verified executable and compares settled networks with an
 independent shortest-path calculation. [AnTT coverage](PROOFS.md) includes
@@ -49,7 +49,7 @@ on successful static deliveries. Under the documented local rules and
 shortest-path certificate, the queues drain and every bridge settles on
 the minimum root and its shortest path cost. The proof also excludes
 cycles of parent pointers in a single snapshot. The static simulator
-checks the progress conditions at each delivery using both the Rattler
+checks the progress conditions at each delivery using both the Qedran
 driver and an independent Go calculation.
 
 **Research use only.** The theorem excludes timers and faults.

@@ -1,6 +1,6 @@
 # STP and RSTP follow-up audit
 
-The [matrix](matrix.csv) records 51 properties at [6494614](https://github.com/glebvmx/rattler-stp/commit/64946141b619f35dc0aeafa37ad4785aea80ef12), merged into [main](https://github.com/glebvmx/rattler-stp/commit/e754455effd69488baef4ef984c227004bccae9c) with identical contents. Later model changes are outside this snapshot.
+The [matrix](matrix.csv) records 51 properties at [6494614](https://github.com/glebvmx/stp/commit/64946141b619f35dc0aeafa37ad4785aea80ef12), merged into [main](https://github.com/glebvmx/stp/commit/e754455effd69488baef4ef984c227004bccae9c) with identical contents. Later model changes are outside this snapshot.
 
 Within the recorded scopes, 30 properties passed and 21 have partial coverage. PARTIAL indicates extra restrictions or related behavior still open. A linked lemma can cover a single model step. For example, A42 tests Go arithmetic while the AnTT lemma `bounded` establishes a time bound.
 
@@ -18,7 +18,7 @@ The baseline is [IEEE 802.1Q-2022](https://standards.ieee.org/ieee/802.1q/10323/
 
 ## Reproduction
 
-1. Use the revision linked from the matrix. Check [portable CI](https://github.com/glebvmx/rattler-stp/actions/runs/53007445337) and the [stand status](https://github.com/glebvmx/rattler-stp/pull/11).
-2. Verify the [manifest](https://github.com/glebvmx/rattler-stp/blob/64946141b619f35dc0aeafa37ad4785aea80ef12/ci/proofs.sha256) against SHA-256 `2efb8950288b55b69a5c4cf3b4c74f6d29153e3f0b412afd51ed8e7ce6c09d0f`. The receipt covers the tested commit. The stand passed 51 top-level tests. A test can cover multiple properties.
+1. Use the revision linked from the matrix. Check [portable CI](https://github.com/glebvmx/stp/actions/runs/53007445337) and the [stand status](https://github.com/glebvmx/stp/pull/11).
+2. Verify the [manifest](https://github.com/glebvmx/stp/blob/64946141b619f35dc0aeafa37ad4785aea80ef12/ci/proofs.sha256) against SHA-256 `2efb8950288b55b69a5c4cf3b4c74f6d29153e3f0b412afd51ed8e7ce6c09d0f`. The receipt covers the tested commit. The stand passed 51 top-level tests. A test can cover multiple properties.
 3. With a verified `STP_DRIVER`, run `go test -count=1 -v ./sim -run '^(TestAudit|TestMixedDriver|TestLiveWire|TestRapidNetworks)$'`. See [verification](../PROOFS.md#verification) for the full suite including Linux.
 4. Replay A36 with `go run ./sim -mode rstp -case triangle -replay 3,2,3,0,5,1,1,4,4,4,stall`. The cross-link must remain closed at tick 7680. A37 checks rejection for two attachments and traffic among three single-port bridges.
