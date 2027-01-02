@@ -472,7 +472,7 @@ nonzero port number and Message Age below Max Age.
 The application uses total functions in the core. Functional coverage is
 limited to the contracts and lemmas above. Event routing, complete action
 sequences, I/O fidelity, interpreting the standard, Go and physical switches
-remain outside that functional claim. See the [Rattler threat model](https://github.com/glebvmx/rattler/blob/625e6aad8840fc38b11b022cb30f152ca87b94c8/rattle/docs/THREAT_MODEL.md).
+remain outside that functional claim. See the [Rattler threat model](https://github.com/glebvmx/qedran/blob/625e6aad8840fc38b11b022cb30f152ca87b94c8/rattle/docs/THREAT_MODEL.md).
 Trust includes AnTT's kernel, elaboration and caches, contract interpretation,
 source translation into MIR, build rules, the bootstrapped driver and formal
 machine models. Resource exhaustion can abort execution. A resource limit or
@@ -573,10 +573,10 @@ Each must fail at its own postcondition.
 Use a clean, independently reviewed checkout on an isolated Linux x86-64 AVX2
 host. Provide Bash, Git, Go 1.24 or newer, a C toolchain, coreutils, util-linux,
 Bazel 9.3.1 and its populated offline repository cache. Select the Rattle
-module under [revision 3237c1496](https://github.com/glebvmx/rattler/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
+module under [revision 3237c1496](https://github.com/glebvmx/qedran/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56)
 with the [reference compiler and AnTT](ci/toolchain.sha256). The public
 source checkout alone does not supply the privately retained control A bytes.
-The [recovery procedure](https://github.com/glebvmx/rattler/blob/625e6aad8840fc38b11b022cb30f152ca87b94c8/RECOVERY.md#restore-control-a)
+The [recovery procedure](https://github.com/glebvmx/qedran/blob/625e6aad8840fc38b11b022cb30f152ca87b94c8/RECOVERY.md#restore-control-a)
 describes their identity and provenance. An independent toolchain build
 would be a separate experiment.
 
